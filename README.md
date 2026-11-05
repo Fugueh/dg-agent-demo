@@ -2,11 +2,13 @@
 
 给甲方演示用：左栏 7 步流程，右栏 DeepSeek 对话框同步讲解。**不做真实计算**，"执行计算"一步回放并载入预计算的 ORCA 结果。
 
-**第一次用先看 [QUICKSTART.md](QUICKSTART.md)**：装环境、自检、启动、接 DeepSeek，几条命令。
+**第一次用先看 [QUICKSTART.md](QUICKSTART.md)**。Windows 下最省事：**完整解压**后双击 `启动演示.bat`，它会建环境、起服务并自动打开浏览器。
 
 预置数据：42 个配体 × 5 种离子（Eu³⁺、Am³⁺、UO₂²⁺、NpO₂⁺、Pu⁴⁺）= 210 个体系，取自 `ORCA_calculations/rough_ligands`。水用本级别的 `H2O_free`。
 
 ## 启动
+
+Windows 推荐直接双击 `启动演示.bat`（首次会装环境，之后秒开）。手动方式：
 
 ```bash
 python server.py                        # 浏览器打开 http://127.0.0.1:8000/
@@ -38,6 +40,8 @@ DeepSeek 不可达（断网、地址错、密钥错）时，每一步自动改�
 
 ```text
 demo_app/
+├── 启动演示.bat         Windows 一键启动（检查 Python → 建 .venv → 起服务 → 开浏览器）
+├── launcher.py          上面那个 bat 的实际逻辑（跨平台，也可手动 python launcher.py）
 ├── server.py            静态文件 + /api/match + /api/chat（流式转发）+ /api/status + /api/config（页面设置）
 ├── build_data.py        rough_ligands 的 CSV/.out/xyz → web/data/*.json（需 RDKit）
 ├── config.example.json

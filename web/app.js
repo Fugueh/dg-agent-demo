@@ -131,6 +131,16 @@ function addBubble(role, text = "") {
   return b;
 }
 
+/* 技术解释的回答不允许以“请点击/下一步”收尾；只删末尾的引导句，不动正文 */
+function stripGuidance(text) {
+  const re = /(请|可以|建议|下一步|接下来|现在|然后)[^。！？!?]{0,30}(点击|点选|进入|继续|查看|打开|选择|执行|操作)|^\s*(下一步|请点击|请选择)/;
+  const parts = String(text).split(/(?<=[。！？!?\n])/);
+  while (parts.length && !parts[parts.length - 1].trim()) parts.pop();
+  let guard = 0;
+  while (parts.length && guard++ < 4 && re.test(parts[parts.length - 1].trim())) parts.pop();
+  return parts.join("").trim();
+}
+
 async function askLLM({ question = null } = {}) {
   if (chat.busy) return;
   chat.busy = true;
@@ -139,13 +149,13 @@ async function askLLM({ question = null } = {}) {
   $("#chat-send").disabled = true;
   $("#chat-stop").hidden = false;
   if (question) {
-    chat.history.push({ role: "user", content: question });
+    chat.history.push({ role: "user", content: question, step: state.step });
     addBubble("user", question);
   }
   const bubble = addBubble("ai");
   bubble.classList.add("typing");
   const log = $("#chat-log");
-  let text = "", source = "", error = null, truncated = false, stopped = false;
+  let text = "", source = "", error = null, truncated = false, stopped = false, mode = "";
   try {
     const resp = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.ctrl.signal,
@@ -166,7 +176,7 @@ async function askLLM({ question = null } = {}) {
         const ev = JSON.parse(line.slice(5));
         if (gen !== chat.gen) continue;
         if (ev.delta) { const near = nearBottom(log); text += ev.delta; setBubble(bubble, text); follow(log, near); }
-        if (ev.done) { source = ev.source; error = ev.error; truncated = !!ev.truncated; }
+        if (ev.done) { source = ev.source; error = ev.error; truncated = !!ev.truncated; mode = ev.mode || ""; }
       }
     }
   } catch (e) {
@@ -174,6 +184,11 @@ async function askLLM({ question = null } = {}) {
     else { text = text || "讲解服务暂时不可用，请继续操作左侧流程。"; error = String(e); }
   }
   if (gen !== chat.gen) return;                       // 已清屏：这条回复丢弃
+  // 技术提问的兜底：模型若仍在末尾加了“请点击…”，这里去掉（流式过程中已显示，收尾时纠正）
+  if (mode === "explain" && text) {
+    const cleaned = stripGuidance(text);
+    if (cleaned !== text) { text = cleaned; setBubble(bubble, text); }
+  }
   setBubble(bubble, text || (stopped ? "（已停止）" : ""));
   bubble.classList.remove("typing");
   const notes = [];
@@ -181,7 +196,7 @@ async function askLLM({ question = null } = {}) {
   if (truncated) notes.push("回答达到长度上限被截断，可在 config.json 调大 max_tokens");
   if (stopped) notes.push("已停止生成");
   if (notes.length) bubble.append(el(`<span class="src">${esc(notes.join("　·　"))}</span>`));
-  if (text) chat.history.push({ role: "assistant", content: text });
+  if (text) chat.history.push({ role: "assistant", content: text, step: state.step });
   chat.busy = false;
   chat.ctrl = null;
   $("#chat-send").disabled = false;
@@ -202,6 +217,7 @@ function clearChat() {
 
 /* 每步首次到达时讲解一次；回退再前进不重复讲 */
 function narrate() {
+  if (state.step === 2 && !state.metal) return;      // 未选离子时状态里全是“—”，等选了再讲
   const key = `${state.step}|${state.ligand?.id}|${state.metal?.key}`;
   if (chat.narrated.has(key)) return;
   chat.narrated.add(key);
@@ -564,11 +580,16 @@ function barChart(rows, selKey) {
     ${rows.map((r, i) => {
       const y = top + i * rowH, x0 = x(Math.min(0, r.v)), w = Math.max(1.5, Math.abs(x(r.v) - x(0)));
       const fill = r.key === selKey ? accent : neutral;
-      const lx = r.v < 0 ? x(r.v) - 6 : x(r.v) + 6;
+      // 负值条的数值标签默认放在条外侧（左侧）；若条已经顶到绘图区左边界，就放进条内，避免压住离子名
+      const insideLeft = r.v < 0 && x(r.v) < padL + 44;
+      const insideRight = r.v > 0 && x(r.v) > W - padR - 44;
+      const inside = insideLeft || insideRight;
+      const lx = insideLeft ? x(r.v) + 7 : insideRight ? x(r.v) - 7 : (r.v < 0 ? x(r.v) - 6 : x(r.v) + 6);
+      const anchor = insideLeft ? "start" : insideRight ? "end" : (r.v < 0 ? "end" : "start");
       return `<g><title>${esc(r.label)}: ΔG_aq = ${fmt(r.v)} kcal/mol${r.usable !== "Y" ? "（CHECK）" : ""}</title>
         <text x="${nameW - 6}" y="${y + rowH / 2 + 4}" text-anchor="end" font-weight="${r.key === selKey ? 600 : 400}">${esc(r.label)}</text>
         <rect x="${x0}" y="${y + 7}" width="${w}" height="${rowH - 14}" rx="2" fill="${fill}"/>
-        <text class="tick" x="${lx}" y="${y + rowH / 2 + 4}" text-anchor="${r.v < 0 ? "end" : "start"}" style="fill:${r.usable !== "Y" ? warn : ""}">${fmt(r.v)}${r.usable !== "Y" ? " *" : ""}</text></g>`;
+        <text class="tick" x="${lx}" y="${y + rowH / 2 + 4}" text-anchor="${anchor}" style="fill:${inside ? (r.key === selKey ? "#fff" : "var(--fg)") : (r.usable !== "Y" ? warn : "")}">${fmt(r.v)}${r.usable !== "Y" ? " *" : ""}</text></g>`;
     }).join("")}
   </svg>`;
 }
@@ -593,7 +614,7 @@ RENDER[6] = (panel) => {
     <p class="note">越负结合越强。${ions.some((r) => r.usable !== "Y") ? "* 标为 CHECK 的体系，原因见下方说明。" : ""}</p>
     <div class="grid2" style="margin-top:12px">
       <div>
-        <table class="t"><thead><tr><th>${esc(M.label)} 对比</th><th class="num">ΔΔG</th><th>偏向</th></tr></thead><tbody>
+        <table class="t cmp"><thead><tr><th>${esc(M.label)} 对比</th><th class="num">ΔΔG</th><th>偏向</th></tr></thead><tbody>
           ${(cmp.ddG_vs_others || []).map((d) => `<tr><td>${esc(M.label)} / ${esc(d.vs)}</td><td class="num">${sign(d.ddG)}</td><td>${d.ddG < 0 ? esc(M.label) : esc(d.vs)}</td></tr>`).join("")}
         </tbody></table>
       </div>
@@ -607,11 +628,11 @@ RENDER[6] = (panel) => {
           <tr><td><b>ΔG_aq</b>（放出的水取纯水）</td><td class="num"><b>${fmt(R.dG_aq)}</b></td></tr>
         </tbody></table>
         <h3 style="font-size:14px;margin:14px 0 6px">各物种（Eh）</h3>
-        <table class="t"><thead><tr><th>物种</th><th class="num">系数</th><th class="num">E(单点)</th><th class="num">G 校正</th><th class="num">⟨S²⟩</th></tr></thead><tbody>
+        <div class="table-wrap"><table class="t species"><thead><tr><th>物种</th><th class="num">系数</th><th class="num">E(单点)</th><th class="num">G 校正</th><th class="num">⟨S²⟩</th></tr></thead><tbody>
           ${sp.map(([who, s, c]) => `<tr><td>${who}${s ? `<br><span class="mono muted" style="font-size:11px">${esc(s.job)}</span>` : ""}</td><td class="num">${c > 0 ? "+" : "−"}${Math.abs(c)}</td>
             <td class="num">${fmt(s ? s.E_sp : W?.E_sp, 6)}</td><td class="num">${fmt(s ? s.G_corr : W?.G_corr, 6)}</td>
             <td class="num">${s && who !== "配体" && ideal ? fmt(s.S2_sp, 3) : "—"}</td></tr>`).join("")}
-        </tbody></table>
+        </tbody></table></div>
         ${ideal ? `<p class="note">⟨S²⟩ 理想值 ${ideal.toFixed(1)}（高自旋 ${M.config}）。</p>` : ""}
       </div>
     </div>
@@ -627,7 +648,8 @@ function buildReport() {
   const ions = METALS.filter((m) => L.systems?.[m.key]).map((m) => ({ key: m.key, label: m.label, v: L.systems[m.key].dG_aq, usable: L.systems[m.key].usable }));
   const dev = deviations(S);
   const now = new Date().toLocaleString("zh-CN", { hour12: false });
-  const narration = chat.history.filter((m) => m.role === "assistant").map((m) => m.content).slice(-1)[0] || "";
+  // 只取第 7 步自己生成的解读，避免把前面步骤（或未生成完）的讲解串进报告
+  const narration = chat.history.filter((m) => m.role === "assistant" && m.step === 7).map((m) => m.content).slice(-1)[0] || "";
   return `<h1>配体取代反应自由能计算报告</h1>
     <p>${esc(L.id)}（${esc(L.name)}）与 ${esc(M.label)}　·　生成于 ${esc(now)}　·　<b>演示数据为预计算结果</b></p>
     <h2>1. 反应</h2>
@@ -801,6 +823,7 @@ function initSettings() {
 }
 
 async function init() {
+  if (location.protocol === "file:") return;         // 双击 index.html 时由页面顶部的提示接管
   applyTheme(localStorage.getItem("demo-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   [LIGANDS, METALS, window.WATER] = await Promise.all([getJSON("data/ligands.json"), getJSON("data/metals.json"), getJSON("data/water.json")]);
   LIGAND_BY_ID = Object.fromEntries(LIGANDS.map((l) => [l.id, l]));

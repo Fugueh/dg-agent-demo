@@ -5,6 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>锕系/镧系配体取代 ΔG 计算智能体（演示）</title>
 <link rel="stylesheet" href="style.css">
+<script>
+/* 从压缩包/文件夹里双击 index.html 时：没有 server.py 就没有数据，直接给出人话提示。
+   用内联样式，保证即使 style.css 没被解出来也能正常显示。 */
+if (location.protocol === "file:") {
+  document.addEventListener("DOMContentLoaded", function () {
+    var d = document.createElement("div");
+    d.setAttribute("role", "alert");
+    d.setAttribute("style", "position:fixed;inset:0;z-index:99999;background:#f3f5f7;color:#1b232c;" +
+      "display:flex;align-items:center;justify-content:center;padding:32px;" +
+      "font:16px/1.75 'Microsoft YaHei','PingFang SC',system-ui,sans-serif");
+    d.innerHTML = '<div style="max-width:660px;background:#fff;border:1px solid #cfd7df;border-radius:12px;padding:28px 32px;box-shadow:0 8px 30px rgba(0,0,0,.08)">' +
+      '<h1 style="margin:0 0 12px;font-size:22px">这个页面不能直接双击打开</h1>' +
+      '<p style="margin:0 0 10px">演示需要一个本地服务来提供数据和 AI 接口，单独打开 <b>index.html</b> 只会看到空页面。</p>' +
+      '<p style="margin:0 0 10px;font-size:17px"><b>正确做法：</b>回到解压后的文件夹，双击 <b>「启动演示.bat」</b>（或 <b>start_demo.bat</b>）。' +
+      '它会装好环境、启动服务，并自动打开 <span style="font-family:Consolas,monospace">http://127.0.0.1:8000/</span>。</p>' +
+      '<p style="margin:0;color:#5d6b7a;font-size:14px">如果杀毒软件拦截了 bat，请选择“允许运行”；手动启动方式见 QUICKSTART.md。</p>' +
+      '</div>';
+    document.body.appendChild(d);
+  });
+}
+</script>
 </head>
 <body>
 <div class="banner" role="note">

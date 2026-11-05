@@ -128,14 +128,43 @@ def fill(template, values):
     return re.sub(r"\{\{\s*([\w.]+)\s*\}\}", lambda m: get(m.group(1)), template)
 
 
-def build_messages(step, state, history):
-    system = read_prompt("system.md") + "\n\n" + read_prompt(f"step{step}.md")
+# 操作求助的关键词：命中才允许给“请点击……”。其余提问按技术解释处理。
+OP_WORDS = re.compile(
+    r"怎么|如何|在哪|哪里|下一步|接下来|点哪|点击|按钮|操作|继续|卡住|没反应|打不开|"
+    r"报错|错误|失败|无法|不了|怎么办|开始计算|导出|打印|全屏|清屏|设置|保存|重新开始|重来")
+
+MODE_GUIDE = {
+    "narrate": "【本轮类型：自动讲解】按步骤提示讲解，最后可以用一句话提示下一步。",
+    "explain": ("【本轮类型：技术解释】用户只是问一个技术/概念问题，不是让你带他操作。"
+                "只回答所问，禁止出现任何操作指令、下一步建议或催促；不要以“请点击……”结尾，"
+                "不要出现“下一步”“继续”“接下来您可以”这类话。回答完即止。"),
+    "operate": ("【本轮类型：操作求助】用户遇到操作或界面问题。先直接回答问题，再给可执行步骤"
+                "（按钮名/位置），最多 4 句；不要重复讲解原理，也不要长篇展开。"),
+}
+
+
+def answer_mode(history):
+    if not history or history[-1].get("role") != "user":
+        return "narrate"
+    return "operate" if OP_WORDS.search(str(history[-1].get("content") or "")) else "explain"
+
+
+def step_prompt(step, mode):
+    """自动讲解保留“引导”行；用户提问时删掉，避免模型顺手催下一步。"""
+    text = read_prompt(f"step{step}.md")
+    if mode != "narrate":
+        text = re.sub(r"(?m)^\s*[-*]?\s*（仅自动讲解时）引导[:：].*$", "", text)
+    return text
+
+
+def build_messages(step, state, history, mode):
+    system = read_prompt("system.md") + "\n\n" + step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
     facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
     msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
     for m in history[-12:]:                                 # 只带最近几轮，控制长度
         if m.get("role") in ("user", "assistant") and m.get("content"):
             msgs.append({"role": m["role"], "content": str(m["content"])[:4000]})
-    if not history or history[-1].get("role") != "user":
+    if mode == "narrate":
         msgs.append({"role": "user", "content": f"请讲解第 {step} 步，并引导进入下一步。"})
     return msgs
 
@@ -256,14 +285,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.end_headers()
-        free_question = bool(history) and history[-1].get("role") == "user"
+        mode = answer_mode(history)
+        free_question = mode != "narrate"
         error = None
         if not is_offline():
             try:
                 meta = {}
-                for delta in stream_llm(build_messages(step, state, history), meta):
+                for delta in stream_llm(build_messages(step, state, history, mode), meta):
                     self.sse(dict(delta=delta))
-                return self.sse(dict(done=True, source="deepseek", truncated=meta.get("finish_reason") == "length"))
+                return self.sse(dict(done=True, source="deepseek", mode=mode,
+                                     truncated=meta.get("finish_reason") == "length"))
             except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
                 error = f"{type(e).__name__}: {e}"[:200]
                 sys.stderr.write(f"LLM 调用失败，改用兜底讲解：{error}\n")
@@ -273,7 +304,7 @@ class Handler(SimpleHTTPRequestHandler):
             text = fill(read_prompt(f"fallback_step{step}.md"), state)
         for chunk in re.findall(r".{1,12}", text, flags=re.S):   # 分段推送，前端观感与在线一致
             self.sse(dict(delta=chunk))
-        self.sse(dict(done=True, source="fallback", error=error))
+        self.sse(dict(done=True, source="fallback", mode=mode, error=error))
 
 
 def main():
@@ -290,7 +321,13 @@ def main():
     host, port = a.host or CONFIG.get("host", "127.0.0.1"), a.port or CONFIG.get("port", 8000)
     mode = "离线兜底" if is_offline() else f"{CONFIG['model']} @ {CONFIG['base_url']}"
     print(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(LIGANDS)} 个")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    try:
+        ThreadingHTTPServer((host, port), Handler).serve_forever()
+    except OSError as e:
+        if getattr(e, "errno", None) in (48, 98, 10048):
+            print(f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python server.py --port {port + 1}")
+            raise SystemExit(1)
+        raise
 
 
 if __name__ == "__main__":
