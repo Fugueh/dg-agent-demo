@@ -1,0 +1,8 @@
+# 明文 API Key，永远不进仓库
+config.json
+
+# 本地环境与缓存
+.venv/
+.dg_demo_ready
+__pycache__/
+*.pyc

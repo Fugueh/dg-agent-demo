@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>锕系/镧系配体取代 ΔG 计算智能体（演示）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="banner" role="note">
+  <strong>演示版</strong>：界面中的计算结果均为预先完成的 ORCA 计算，非在线实时计算。新配体或新离子的计算请联系技术支持。
+</div>
+<header class="top">
+  <div>
+    <h1>锕系/镧系配体取代 ΔG 计算智能体</h1>
+    <p class="sub">[M(H₂O)ₙ]<sup>q</sup> + L → [M(L)(H₂O)ₙ₋ₖ]<sup>q</sup> + k H₂O</p>
+  </div>
+  <div class="top-tools">
+    <span id="llm-status" class="pill">讲解：检测中</span>
+    <button id="open-settings" class="ghost" type="button">设置</button>
+    <button id="theme" class="ghost" type="button" aria-label="切换深浅色">深浅色</button>
+    <button id="restart" class="ghost" type="button">重新开始</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="flow" aria-label="计算流程">
+    <ol class="steps" id="steps"></ol>
+    <div class="panel" id="panel" tabindex="-1"></div>
+  </section>
+
+  <aside class="chat" aria-label="DeepSeek 对话">
+    <div class="resizer" id="chat-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整对话框宽度（方向键也可调整）" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
+    <div class="chat-head">
+      <span class="ds-mark" aria-hidden="true">DS</span>
+      <div class="chat-title"><b>DeepSeek</b><span class="muted" id="chat-model">讲解与问答</span></div>
+      <div class="chat-tools">
+        <button id="chat-clear" class="icon" type="button" title="清屏" aria-label="清空对话">清屏</button>
+        <button id="chat-max" class="icon" type="button" title="全屏" aria-label="全屏" aria-pressed="false">全屏</button>
+      </div>
+    </div>
+    <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+    <form class="chat-form" id="chat-form">
+      <label for="chat-input" class="sr-only">向 DeepSeek 提问</label>
+      <textarea id="chat-input" rows="2" placeholder="可以随时提问，例如：为什么用双杂化泛函？"></textarea>
+      <button type="button" id="chat-stop" class="ghost" hidden>停止</button>
+      <button type="submit" id="chat-send">发送</button>
+    </form>
+  </aside>
+</main>
+
+<div id="report" class="report" hidden></div>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form id="settings-form" method="dialog">
+    <h2 id="settings-title">讲解模型设置</h2>
+    <p class="muted">接任何 OpenAI 兼容接口。密钥只保存在运行服务的这台电脑上，不会发到浏览器。</p>
+    <label for="cfg-url">接口地址（base_url）</label>
+    <input id="cfg-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.deepseek.com">
+    <label for="cfg-model">模型</label>
+    <input id="cfg-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-chat">
+    <label for="cfg-key">API Key</label>
+    <div class="row" style="flex-wrap:nowrap">
+      <input id="cfg-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…">
+      <button id="cfg-key-show" type="button" class="ghost" aria-pressed="false">显示</button>
+    </div>
+    <p class="note" id="cfg-key-note"></p>
+    <label class="check"><input id="cfg-offline" type="checkbox"> 离线模式（不调用模型，只用预写讲解）</label>
+    <label class="check"><input id="cfg-remember" type="checkbox" checked> 保存到 config.json（下次启动仍有效）</label>
+    <div id="cfg-msg"></div>
+    <div class="actions">
+      <button id="cfg-clear" type="button" class="ghost">清除密钥</button>
+      <button id="cfg-test" type="button" class="ghost">测试连接</button>
+      <button id="cfg-cancel" type="button" class="ghost">取消</button>
+      <button id="cfg-save" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="vendor/3Dmol-min-2.5.5.js"></script>
+<script src="vendor/smiles-drawer-2.1.7.min.js"></script>
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

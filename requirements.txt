@@ -1,0 +1,5 @@
+# Demo 后端只用 Python 标准库（3.9+）。
+# rdkit 是可选的：装了以后 SMILES 任意写法都能匹配到预置配体；不装时只认规范 SMILES、编号（L19）和名称。
+# build_data.py（重建 web/data/）必须有 rdkit。
+# 版本与开发机测试环境一致（Python 3.10.22 + rdkit 2026.03.6）。
+rdkit==2026.3.6

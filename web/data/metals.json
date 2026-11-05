@@ -1,0 +1,67 @@
+[
+ {
+  "key": "Eu",
+  "label": "Eu³⁺",
+  "element": "Eu",
+  "charge": 3,
+  "mult": 7,
+  "config": "4f⁶",
+  "group": "Eu_complex",
+  "hydrate": "Eu_H2O_8",
+  "n_hydrate": 8,
+  "s2": 12.0,
+  "family": "镧系"
+ },
+ {
+  "key": "Am",
+  "label": "Am³⁺",
+  "element": "Am",
+  "charge": 3,
+  "mult": 7,
+  "config": "5f⁶",
+  "group": "Am_complex",
+  "hydrate": "Am_H2O_8",
+  "n_hydrate": 8,
+  "s2": 12.0,
+  "family": "锕系"
+ },
+ {
+  "key": "UO2",
+  "label": "UO₂²⁺",
+  "element": "U",
+  "charge": 2,
+  "mult": 1,
+  "config": "5f⁰",
+  "group": "UO2_complex",
+  "hydrate": "UO2_H2O_5",
+  "n_hydrate": 5,
+  "s2": 0.0,
+  "family": "锕酰"
+ },
+ {
+  "key": "NpO2",
+  "label": "NpO₂⁺",
+  "element": "Np",
+  "charge": 1,
+  "mult": 3,
+  "config": "5f²",
+  "group": "NpO2_complex",
+  "hydrate": "NpO2_H2O_5",
+  "n_hydrate": 5,
+  "s2": 2.0,
+  "family": "锕酰"
+ },
+ {
+  "key": "Pu",
+  "label": "Pu⁴⁺",
+  "element": "Pu",
+  "charge": 4,
+  "mult": 5,
+  "config": "5f⁴",
+  "group": "Pu_complex",
+  "hydrate": "Pu_H2O_8",
+  "n_hydrate": 8,
+  "s2": 6.0,
+  "family": "锕系"
+ }
+]
