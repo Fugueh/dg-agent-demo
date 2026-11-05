@@ -1,0 +1,181 @@
+[
+ {
+  "name": "D0 双击 index.html 有中文提示",
+  "ok": true,
+  "detail": "演示版：界面中的计算结果均为预先完成的 ORCA 计算，非在线实时计算。新配体或新离子的计算请联系技术支持。\n锕系/镧系配体取代 ΔG 计算智能体\n\n[M(H₂"
+ },
+ {
+  "name": "排版 1920x1080",
+  "ok": true,
+  "detail": "{\"innerW\": 1920, \"scrollW\": 1920, \"pageOverflow\": false, \"clipped\": [], \"cells\": [703, 703], \"tables\": [703, 703, 703], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1920x1080",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1600x900",
+  "ok": true,
+  "detail": "{\"innerW\": 1600, \"scrollW\": 1600, \"pageOverflow\": false, \"clipped\": [], \"cells\": [543, 543], \"tables\": [543, 543, 543], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1600x900",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1440x900",
+  "ok": true,
+  "detail": "{\"innerW\": 1440, \"scrollW\": 1440, \"pageOverflow\": false, \"clipped\": [], \"cells\": [463, 463], \"tables\": [463, 463, 463], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1440x900",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1366x768",
+  "ok": true,
+  "detail": "{\"innerW\": 1366, \"scrollW\": 1366, \"pageOverflow\": false, \"clipped\": [], \"cells\": [426, 426], \"tables\": [426, 426, 426], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1366x768",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1280x800",
+  "ok": true,
+  "detail": "{\"innerW\": 1280, \"scrollW\": 1280, \"pageOverflow\": false, \"clipped\": [], \"cells\": [383, 383], \"tables\": [383, 383, 383], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1280x800",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1200x800",
+  "ok": true,
+  "detail": "{\"innerW\": 1200, \"scrollW\": 1200, \"pageOverflow\": false, \"clipped\": [], \"cells\": [702, 702], \"tables\": [702, 702, 702], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1200x800",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1152x864",
+  "ok": true,
+  "detail": "{\"innerW\": 1152, \"scrollW\": 1152, \"pageOverflow\": false, \"clipped\": [], \"cells\": [654, 654], \"tables\": [654, 654, 654], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1152x864",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1100x800",
+  "ok": true,
+  "detail": "{\"innerW\": 1100, \"scrollW\": 1100, \"pageOverflow\": false, \"clipped\": [], \"cells\": [602, 602], \"tables\": [602, 602, 602], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1100x800",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 1024x768",
+  "ok": true,
+  "detail": "{\"innerW\": 1024, \"scrollW\": 1024, \"pageOverflow\": false, \"clipped\": [], \"cells\": [526, 526], \"tables\": [526, 526, 526], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 312, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 1024x768",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 960x720",
+  "ok": true,
+  "detail": "{\"innerW\": 960, \"scrollW\": 960, \"pageOverflow\": false, \"clipped\": [], \"cells\": [878, 878], \"tables\": [878, 878, 878], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 832, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 960x720",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 900x700",
+  "ok": true,
+  "detail": "{\"innerW\": 900, \"scrollW\": 900, \"pageOverflow\": false, \"clipped\": [], \"cells\": [818, 818], \"tables\": [818, 818, 818], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 772, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 900x700",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 800x600",
+  "ok": true,
+  "detail": "{\"innerW\": 800, \"scrollW\": 800, \"pageOverflow\": false, \"clipped\": [], \"cells\": [718, 718], \"tables\": [718, 718, 718], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 672, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 800x600",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "排版 720x600",
+  "ok": true,
+  "detail": "{\"innerW\": 720, \"scrollW\": 720, \"pageOverflow\": false, \"clipped\": [], \"cells\": [638, 638], \"tables\": [638, 638, 638], \"wrapBad\": false, \"panelHOverflow\": false, \"chatOverflow\": false, \"taW\": 592, \"btnW\": 58}"
+ },
+ {
+  "name": "无 console 错误 720x600",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "D1 识别按钮单行",
+  "ok": true,
+  "detail": {
+   "w": 58,
+   "h": 38,
+   "t": "识别"
+  }
+ },
+ {
+  "name": "步骤3 3D 画布有尺寸且不超高",
+  "ok": true,
+  "detail": "{'w': 1048, 'h': 672, 'cw': 524, 'ch': 336} stage=338"
+ },
+ {
+  "name": "D2 深色报告对比度 >= 4.5",
+  "ok": true,
+  "detail": "th=5.46 tick=5.46 {'th': [93, 107, 122], 'tick': [93, 107, 122], 'bg': [255, 255, 255]}"
+ },
+ {
+  "name": "D3 未选离子时不讲占位符",
+  "ok": true,
+  "detail": "已识别配体 L19：四取代脲，分子式 C5H12N2O，配位方式 κ¹ O（1 齿）。\n\nSMILES 里标出的配位原子决定了它以哪几个原子与金属结合，后面建模"
+ },
+ {
+  "name": "D3 选离子后正常讲解",
+  "ok": true,
+  "detail": "已选择 Eu³⁺：电荷 +3，4f⁶ 组态，按高自旋基态取自旋多重度 7。\n\n反应物取它的 8 水合离子；配体进入内配位层时置换出若干个配位水，反应自由能就是这"
+ },
+ {
+  "name": "D4 报告不嵌入旧步骤讲解",
+  "ok": true,
+  "detail": "配体取代反应自由能计算报告\n\nL19（四取代脲）与 Eu³⁺　·　生成于 2026/11/4 09:59:14　·　演示数据为预计算结果\n\n1. 反应\n\n[Eu(H₂O)8]³⁺ + L19 → [E"
+ },
+ {
+  "name": "D5 端口占用友好提示",
+  "ok": true,
+  "detail": "Demo: http://127.0.0.1:8132/   讲解：离线兜底   RDKit：有   配体 42 个\n端口 8132 已被占用。请关闭占用该端口的程序，或运行：python server.py --port 8133\n"
+ },
+ {
+  "name": "launcher 端口顺延",
+  "ok": true,
+  "detail": "演示地址：http://127.0.0.1:8002/"
+ }
+]

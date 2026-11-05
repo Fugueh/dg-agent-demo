@@ -11,7 +11,20 @@
 
 已测试（Windows 11）：Python 3.10.22 + RDKit 2026.03.6（conda）；Python 3.14 + RDKit 2026.03.6（venv + pip）；Python 3.14 不装 RDKit。三种都能通过 `selftest.py`。
 
-## 1. 装环境（三选一）
+## 1. 最省事：双击「启动演示.bat」（Windows）
+
+拿到的是压缩包时，**先完整解压**，再双击文件夹里的 **`启动演示.bat`**。它会：
+
+1. 检查 Python 3.9+；
+2. 首次运行时建本地环境 `.venv` 并装可选依赖 RDKit（要联网，约 1–3 分钟；装不上也不影响演示）；
+3. 自动选端口（8000 被占用就顺延到 8001–8010），启动 `server.py`；
+4. 自动打开浏览器到 `http://127.0.0.1:<端口>/`。
+
+停止：关闭那个黑窗口，或按 `Ctrl+C`。
+
+> **不要直接双击 `web/index.html`**：没有本地服务就没有数据和 AI 接口，页面会提示"这个页面不能直接双击打开"。
+
+## 2. 装环境（三选一，手动方式）
 
 在 `demo_app` 目录下执行。
 
@@ -36,7 +49,7 @@ pip install -r requirements.txt
 
 **C. 什么都不装**：直接用系统里的 Python 3.9+，跳到第 2 步。
 
-## 2. 自检
+## 3. 自检
 
 ```bash
 python selftest.py
@@ -44,7 +57,7 @@ python selftest.py
 
 它会临时起一个服务，检查数据文件、页面、各个接口和离线讲解，最后打印"全部通过"。不会改任何文件。
 
-## 3. 启动
+## 4. 启动
 
 ```bash
 python server.py
@@ -58,7 +71,7 @@ python server.py --offline
 
 停止：在终端按 `Ctrl+C`。端口被占用时加 `--port 8010`。
 
-## 4. 接 DeepSeek
+## 5. 接 DeepSeek
 
 页面右上角点 **「设置」**：
 
@@ -68,11 +81,11 @@ python server.py --offline
 
 保存后写进 `demo_app/config.json`，下次启动仍有效。也可以手写这个文件，字段同 `config.example.json`。配好后再跑一次 `python selftest.py`，会多一项"DeepSeek 真实调用"。
 
-## 5. 走一遍演示
+## 6. 走一遍演示
 
 左侧点示例「L19 四甲基脲」→ 选 Eu³⁺ → 依次点"下一步"到第 7 步。右侧对话框每步自动讲解，也可以随时提问。对话框右上角可以清屏、全屏；拖动对话框左边缘可以改宽度。
 
-## 交给编程智能体执行
+## 附：交给编程智能体执行
 
 用 DeepSeek 或其他编程智能体（harness）接手时，可以把下面这段原样贴给它：
 
