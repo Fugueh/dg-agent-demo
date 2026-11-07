@@ -101,6 +101,11 @@ if (location.protocol === "file:") {
 <script src="vendor/3Dmol-min-2.5.5.js"></script>
 <script src="vendor/smiles-drawer-2.1.7.min.js"></script>
 <script src="markdown.js"></script>
+<!-- tool call：按依赖顺序加载。阅读顺序建议：agent-loop → tool-schemas → tool-executor → model-client -->
+<script src="agent/tool-schemas.js"></script>
+<script src="agent/model-client.js"></script>
+<script src="agent/tool-executor.js"></script>
+<script src="agent/agent-loop.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

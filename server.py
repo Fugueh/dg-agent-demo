@@ -1,17 +1,32 @@
 """Demo 后端：静态文件 + SMILES 匹配 + DeepSeek（OpenAI 兼容）讲解代理。只用标准库。
 
-    python server.py [--config config.json] [--port 8000] [--offline]
+    python server.py [--config config.json] [--port 8000] [--offline | --mock]
 
 接口：
   GET  /                     web/ 下的静态文件
   POST /api/match            {"query": "<SMILES / L19 / 名称>"} -> {"matched": bool, "ligand_id", "how", ...}
-  POST /api/chat             {"step": 1..7, "state": {...}, "messages": [...]} -> text/event-stream
-                             事件：{"delta": "..."}、{"done": true, "source": "deepseek|fallback", "error"?}
-  GET  /api/status           {"llm": "online|offline", "model", "rdkit": bool}
+  POST /api/chat             {"step": 1..7, "state": {...}, "messages": [...], "tools"?: [...], "tool_choice"?: "auto|none"}
+                             -> text/event-stream
+                             事件：{"delta": "..."}                        正文增量
+                                   {"tool_calls": [...], "reasoning_content"?}  模型请求调用工具（已拼接完整）
+                                   {"done": true, "source": "deepseek|mock|fallback", "error"?}
+  GET  /api/status           {"llm": "online|offline|unreachable|mock", "model", "rdkit": bool}
+
+══ 在 tool call 里，这个文件扮演什么角色 ══════════════════════════════════════
+  后端只做“转发 + 拼提示词”，不保存对话，也不执行任何工具：
+    · 前端把 messages（含 tool_calls / tool 结果）和 tools 说明书发来；
+    · 这里拼上系统提示词，转发给 DeepSeek；
+    · DeepSeek 流式返回的 tool_calls 是一片一片到的，这里拼完整后一次性发给前端。
+  真正执行工具（改界面）的是前端 web/agent/tool-executor.js。
+  完整流程见 docs/HOW_TOOL_CALL_WORKS.md。
+════════════════════════════════════════════════════════════════════════════
 
 api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演示用服务，不要暴露到公网。
 """
 import argparse, json, re, socket, sys, urllib.error, urllib.request
+
+import mock_llm
+import tool_markup
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +59,8 @@ def load_config(path, offline):
 
 
 def is_offline():
+    if CONFIG.get("mock"):                    # 模拟模型不需要密钥
+        return False
     return bool(CONFIG.get("offline_only") or not CONFIG.get("api_key"))
 
 
@@ -144,9 +161,17 @@ MODE_GUIDE = {
 
 
 def answer_mode(history):
-    if not history or history[-1].get("role") != "user":
+    """判断这一轮的类型。
+
+    💡 tool call 要点：工具循环的第 2、3 轮，messages 的最后一条是 role="tool"（工具结果），
+    不是用户的话。这时仍要按“最近一条用户消息”判断类型，而不能当成自动讲解。
+    """
+    if not history or history[-1].get("role") not in ("user", "tool"):
         return "narrate"
-    return "operate" if OP_WORDS.search(str(history[-1].get("content") or "")) else "explain"
+    last_user = next((m for m in reversed(history) if m.get("role") == "user"), None)
+    if last_user is None:
+        return "narrate"
+    return "operate" if OP_WORDS.search(str(last_user.get("content") or "")) else "explain"
 
 
 def step_prompt(step, mode):
@@ -157,31 +182,116 @@ def step_prompt(step, mode):
     return text
 
 
-def build_messages(step, state, history, mode):
+HISTORY_LIMIT = 16          # 只带最近若干条消息，控制长度
+
+
+def trim_history(history):
+    """取最近 HISTORY_LIMIT 条消息，但不能把一组工具调用切成两半。
+
+    ⚠️ 坑：每条 role="tool" 消息都必须紧跟在发出这个 tool_call 的 assistant 消息后面。
+    如果截断点正好落在 tool 消息上，DeepSeek 会因为“找不到对应的 tool_call”而返回 400。
+    所以截断点往前挪，直到不是 tool 消息为止。
+    """
+    start = max(0, len(history) - HISTORY_LIMIT)
+    while start > 0 and history[start].get("role") == "tool":
+        start -= 1
+    return history[start:]
+
+
+def to_api_message(m):
+    """把前端的一条历史消息整理成 OpenAI 兼容格式，只保留接口认识的字段。
+
+    💡 tool call 要点：三种消息各有必须原样保留的字段——
+      assistant：tool_calls（模型的“请求单”）；思考模式下还有 reasoning_content
+      tool     ：tool_call_id（说明这是哪张请求单的回执）
+    少了任何一个，下一轮请求都会报错。
+    """
+    role = m.get("role")
+    content = m.get("content")
+    content = None if content is None else str(content)[:4000]
+    if role == "user":
+        return {"role": "user", "content": content or ""}
+    if role == "assistant":
+        out = {"role": "assistant", "content": content or ""}
+        if m.get("tool_calls"):
+            out["tool_calls"] = m["tool_calls"]
+            # ⚠️ 坑：DeepSeek 思考模式（deepseek-flash / v4 等）要求：
+            # 带 tool_calls 的 assistant 消息，必须把它的 reasoning_content 原样回传，否则 400。
+        if "reasoning_content" in m:
+            out["reasoning_content"] = m["reasoning_content"]
+        return out
+    if role == "tool":
+        return {"role": "tool", "tool_call_id": m.get("tool_call_id"), "content": content or ""}
+    return None
+
+
+TOOL_GUIDE = ("【本轮可调用工具】如果用户这句话是在要求推荐配体、选择配体、选择离子或进入下一步，"
+              "调用对应工具，不要只用文字回答；上面“本轮类型”的说明只约束你的文字措辞，不禁止调用工具。"
+              "工具成功后用一句话确认即可。")
+
+
+# 最近一次响应仅对同一服务、模型及凭据生效；不把配置密钥暴露给前端。
+LAST_RUNTIME = None
+
+def runtime_key():
+    return (CONFIG.get("base_url"), CONFIG.get("model"), CONFIG.get("api_key"), bool(CONFIG.get("mock")), bool(CONFIG.get("offline_only")))
+
+def runtime_info():
+    info = {"requested_model": CONFIG.get("model")}
+    cached = LAST_RUNTIME
+    if cached and cached[0] == runtime_key():
+        info.update(cached[1])
+    return info
+
+
+def build_messages(step, state, history, mode, with_tools=False):
     system = read_prompt("system.md") + "\n\n" + step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
+    if with_tools:
+        system += "\n\n" + TOOL_GUIDE
+    # 配体目录：供模型识别编号和名称。推荐时由 search_ligands 工具在程序里按字段筛选，更可靠。
+    catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in LIGANDS]
+    system += "\n配体目录（识别编号与名称用；推荐请调用 search_ligands）：\n" + json.dumps(catalog, ensure_ascii=False)
     facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
+    facts += "\n\n【运行信息】\n" + json.dumps(runtime_info(), ensure_ascii=False)
     msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
-    for m in history[-12:]:                                 # 只带最近几轮，控制长度
-        if m.get("role") in ("user", "assistant") and m.get("content"):
-            msgs.append({"role": m["role"], "content": str(m["content"])[:4000]})
+    for m in trim_history(history):
+        api_m = to_api_message(m)
+        # 普通的空消息丢掉；但带 tool_calls 的 assistant 消息 content 本来就可能为空，不能丢
+        if api_m and (api_m.get("content") or api_m.get("tool_calls") or api_m["role"] == "tool"):
+            msgs.append(api_m)
     if mode == "narrate":
         msgs.append({"role": "user", "content": f"请讲解第 {step} 步，并引导进入下一步。"})
     return msgs
 
 
-def stream_llm(messages, meta):
+def stream_llm(messages, meta, tools=None, tool_choice=None):
     """调用 {base_url}/chat/completions（stream=true），逐段产出正文。出错时抛异常。
 
     推理型模型（如 deepseek-flash / deepseek-reasoner）的思考过程走 reasoning_content，
     不显示，但同样占 max_tokens；max_tokens 设小了正文会在句中被截断（finish_reason = length）。
-    结束原因写进 meta["finish_reason"]。
+
+    结束后写入 meta：
+      finish_reason      结束原因（"stop" / "length" / "tool_calls"）
+      tool_calls         模型请求调用的工具（已拼接完整）；没有则为 []
+      reasoning_content  思考内容；有 tool_calls 时前端要原样存下，下一轮回传
     """
     url = CONFIG["base_url"].rstrip("/") + "/chat/completions"
-    body = json.dumps(dict(model=CONFIG["model"], messages=messages, stream=True,
-                           temperature=CONFIG.get("temperature", 0.3),
-                           max_tokens=CONFIG.get("max_tokens", 4000))).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={
+    payload = dict(model=CONFIG["model"], messages=messages, stream=True,
+                   temperature=CONFIG.get("temperature", 0.3),
+                   max_tokens=CONFIG.get("max_tokens", 4000))
+    if tools:
+        payload["tools"] = tools                          # ① 把工具说明书一起发给模型
+        if tool_choice:
+            payload["tool_choice"] = tool_choice           # "auto"：模型自己决定；"none"：本轮禁止调工具
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {CONFIG['api_key']}"})
+
+    request_key = runtime_key()
+    response_runtime = {}
+    global LAST_RUNTIME
+    calls = {}            # index -> 正在拼接的 tool_call
+    reasoning = []
+    text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
     with urllib.request.urlopen(req, timeout=CONFIG.get("timeout_s", 60)) as resp:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -189,12 +299,45 @@ def stream_llm(messages, meta):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
-                return
-            for ch in json.loads(data).get("choices") or []:
+                break
+            event = json.loads(data)
+            for field in ("model", "system_fingerprint"):
+                if event.get(field) is not None:
+                    response_runtime[field] = event[field]
+            # 每次响应从空值开始，避免把上一响应的指纹误配到本次模型。
+            LAST_RUNTIME = (request_key, dict(response_runtime))
+            for ch in event.get("choices") or []:
                 meta["finish_reason"] = ch.get("finish_reason") or meta.get("finish_reason")
-                delta = (ch.get("delta") or {}).get("content")
-                if delta:
-                    yield delta
+                delta = ch.get("delta") or {}
+                if delta.get("reasoning_content"):
+                    reasoning.append(delta["reasoning_content"])
+                if delta.get("content"):
+                    yield from text_filter.feed(delta["content"])
+                # ② 模型的“请求单”
+                # ⚠️ 坑：流式模式下，一个 tool_call 会被拆成很多片到达：
+                #   第一片带 id 和 function.name，后面每片只带 arguments 的一小段字符串。
+                #   要按 index 归到同一个 tool_call 里，把 arguments 逐段拼起来，流结束后才是完整 JSON。
+                for tc in delta.get("tool_calls") or []:
+                    slot = calls.setdefault(tc.get("index", 0), {
+                        "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        slot["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name") and not slot["function"]["name"]:
+                        slot["function"]["name"] = fn["name"]
+                    if fn.get("arguments"):
+                        slot["function"]["arguments"] += fn["arguments"]
+    yield from text_filter.finish()
+    meta["tool_calls"] = [calls[i] for i in sorted(calls)]
+    if text_filter.calls:
+        # ⚠️ 坑：DeepSeek V4 偶尔把工具调用写成正文里的 <｜DSML｜…> 标记，而不是 tool_calls 字段。
+        # 这里把成功解析的调用补进 tool_calls（与原生调用去重），前端照常执行。
+        meta["tool_calls"], added, dropped = tool_markup.merge_tool_calls(meta["tool_calls"], text_filter.calls)
+        sys.stderr.write(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个\n")
+    if text_filter.rejected:
+        sys.stderr.write(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示\n")
+    meta["markup_stats"] = {"native":len(calls), "converted":len(text_filter.calls), "rejected":text_filter.rejected}
+    meta["reasoning_content"] = "".join(reasoning)
 
 
 def llm_reachable():
@@ -239,8 +382,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/status":
-            llm = "offline" if is_offline() else ("online" if llm_reachable() else "unreachable")
-            return self.send_json(dict(llm=llm, model=CONFIG["model"], rdkit=Chem is not None))
+            if CONFIG.get("mock"):
+                llm = "mock"
+            else:
+                llm = "offline" if is_offline() else ("online" if llm_reachable() else "unreachable")
+            return self.send_json(dict(llm=llm, model=runtime_info().get("model", CONFIG["model"]), requested_model=CONFIG["model"], system_fingerprint=runtime_info().get("system_fingerprint"), rdkit=Chem is not None))
         if self.path == "/api/config":
             return self.send_json(dict(public_config(), editable=self.from_localhost()))
         return super().do_GET()
@@ -282,18 +428,34 @@ class Handler(SimpleHTTPRequestHandler):
         step = int(body.get("step") or 1)
         state = body.get("state") or {}
         history = body.get("messages") or []
+        mode = answer_mode(history)
+        # 工具只在用户提问时提供；自动讲解不需要改界面，不给工具
+        tools = body.get("tools") if mode != "narrate" else None
+        tool_choice = body.get("tool_choice") if body.get("tool_choice") in ("auto", "none") else "auto"
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.end_headers()
-        mode = answer_mode(history)
         free_question = mode != "narrate"
         error = None
-        if not is_offline():
+        if CONFIG.get("mock") and mode != "narrate":
+            llm, source = mock_llm.stream, "mock"            # 模拟模型：规则代替 DeepSeek，接口完全相同
+        elif not is_offline() and not CONFIG.get("mock"):
+            llm, source = stream_llm, "deepseek"
+        else:
+            llm, source = None, None                          # 离线；或模拟模式下的自动讲解 → 用预写文本
+        if llm:
+            if tools:
+                sys.stderr.write(f"→ {source}：{len(history)} 条消息，{len(tools)} 个工具，tool_choice={tool_choice}\n")
             try:
                 meta = {}
-                for delta in stream_llm(build_messages(step, state, history, mode), meta):
+                for delta in llm(build_messages(step, state, history, mode, bool(tools)), meta, tools, tool_choice):
                     self.sse(dict(delta=delta))
-                return self.sse(dict(done=True, source="deepseek", mode=mode,
+                if meta.get("tool_calls"):
+                    # ② 模型请求调用工具：已在 stream_llm 里拼完整，这里一次性发给前端去执行
+                    self.sse(dict(tool_calls=meta["tool_calls"],
+                                  reasoning_content=meta.get("reasoning_content") or None))
+                return self.sse(dict(done=True, source=source, mode=mode, runtime=runtime_info(),
+                                     reasoning_content=meta.get("reasoning_content"),
                                      truncated=meta.get("finish_reason") == "length"))
             except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
                 error = f"{type(e).__name__}: {e}"[:200]
@@ -304,7 +466,7 @@ class Handler(SimpleHTTPRequestHandler):
             text = fill(read_prompt(f"fallback_step{step}.md"), state)
         for chunk in re.findall(r".{1,12}", text, flags=re.S):   # 分段推送，前端观感与在线一致
             self.sse(dict(delta=chunk))
-        self.sse(dict(done=True, source="fallback", mode=mode, error=error))
+        self.sse(dict(done=True, source="mock" if CONFIG.get("mock") else "fallback", mode=mode, error=error))
 
 
 def main():
@@ -313,13 +475,17 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--host")
     ap.add_argument("--offline", action="store_true", help="不调用 DeepSeek，只用兜底讲解")
+    ap.add_argument("--mock", action="store_true",
+                    help="用规则“模拟模型”代替 DeepSeek，不需要密钥也能演示和学习 tool call 全流程")
     a = ap.parse_args()
     global CONFIG_PATH
     CONFIG_PATH = Path(a.config).resolve()
     CONFIG.update(load_config(a.config, a.offline))
+    CONFIG["mock"] = bool(a.mock or CONFIG.get("mock"))
     LIGANDS.extend(json.loads((WEB / "data" / "ligands.json").read_text(encoding="utf-8")))
     host, port = a.host or CONFIG.get("host", "127.0.0.1"), a.port or CONFIG.get("port", 8000)
-    mode = "离线兜底" if is_offline() else f"{CONFIG['model']} @ {CONFIG['base_url']}"
+    mode = ("模拟模型（--mock）" if CONFIG["mock"] else
+            "离线兜底" if is_offline() else f"{CONFIG['model']} @ {CONFIG['base_url']}")
     print(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(LIGANDS)} 个")
     try:
         ThreadingHTTPServer((host, port), Handler).serve_forever()

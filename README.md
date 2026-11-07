@@ -13,6 +13,7 @@ Windows 推荐直接双击 `启动演示.bat`（首次会装环境，之后秒�
 ```bash
 python server.py                        # 浏览器打开 http://127.0.0.1:8000/
 python server.py --offline              # 强制离线讲解（演示现场无网时）
+python server.py --mock                 # 模拟模型：不需要密钥，演示和学习 tool call 全流程
 ```
 
 **填 API Key**：页面右上角点「设置」，填接口地址、模型和 API Key，可以先点「测试连接」再保存。勾选「保存到 config.json」时写进 `config.json`，下次启动仍有效；不勾选则只在本次运行有效。密钥留空表示不修改原密钥，「清除密钥」改回离线模式。也可以直接手写 `config.json`（字段同 `config.example.json`）。
@@ -43,6 +44,8 @@ demo_app/
 ├── 启动演示.bat         Windows 一键启动（检查 Python → 建 .venv → 起服务 → 开浏览器）
 ├── launcher.py          上面那个 bat 的实际逻辑（跨平台，也可手动 python launcher.py）
 ├── server.py            静态文件 + /api/match + /api/chat（流式转发）+ /api/status + /api/config（页面设置）
+├── mock_llm.py          模拟模型（--mock）：用规则冒充 DeepSeek，输入输出格式与真模型相同
+├── tool_markup.py       兜底：DeepSeek 把工具调用写进正文（<｜DSML｜…> 标记）时，截下并转换成 tool_calls
 ├── build_data.py        rough_ligands 的 CSV/.out/xyz → web/data/*.json（需 RDKit）
 ├── config.example.json
 ├── selftest.py          环境自检：临时起服务，检查数据、页面、接口，配了 key 时测一次 DeepSeek
@@ -53,15 +56,19 @@ demo_app/
 │   ├── system.md        角色、口径、禁止编造数值；方法要点（由 skills/docs 改写）
 │   ├── step1..7.md      每步讲解要点
 │   └── fallback_*.md    离线兜底文本，{{ligand.id}} 等占位符由前端状态填入
+├── docs/HOW_TOOL_CALL_WORKS.md  tool call 原理、真实消息示例、阅读顺序、加新工具的步骤
+├── tests/               node tests/chat-selection.cjs；python tests/tool-call-server.py；python tests/tool-markup.py
 └── web/
     ├── index.html  app.js  style.css
+    ├── agent/           tool call：agent-loop.js（核心循环）、tool-schemas.js（工具说明书）、
+    │                    tool-executor.js（校验并执行）、model-client.js（请求 /api/chat）
     ├── vendor/          3Dmol.js 2.5.5、smiles-drawer 2.1.7（本地，含许可证）
     └── data/            ligands.json、metals.json、water.json、systems/<金属>_<配体>.json
 ```
 
 对话框：回答按 Markdown 渲染（`web/markdown.js`，离线、先整体转义，模型输出的 HTML 不会执行）。右上角「清屏」「全屏/还原」（Esc 也可还原），左边缘拖动改宽（双击恢复默认，宽度会记住），生成中可点「停止」。
 
-设计原则：**前端掌控流程，模型只讲解**。每步完成后，前端把当前状态（配体、离子、提取出的数值）发给 `/api/chat`，模型据此生成讲解；模型不能驱动界面跳转。用户可以随时在对话框里自由提问。
+设计原则：**前端掌控流程，模型讲解并通过工具调用操作界面**。每步完成后，前端把当前状态（配体、离子、提取出的数值）发给 `/api/chat`，模型据此生成讲解。用户在对话框里提出操作要求时（“希望多齿、有硫配位”“那就第一个”“下一步”），模型只能请求调用四个工具（`search_ligands`、`select_ligand`、`select_metal`、`advance_step`），由前端校验后执行，执行成功后模型才确认。按钮、下拉菜单和聊天共用同一套业务动作。离线时退回正则识别简单指令。详见 [docs/HOW_TOOL_CALL_WORKS.md](docs/HOW_TOOL_CALL_WORKS.md)。
 
 ## 重建数据
 
