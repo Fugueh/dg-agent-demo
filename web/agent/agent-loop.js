@@ -39,17 +39,22 @@ async function runAgentTurn(question) {
   let uiChanged = false;
 
   for (let round = 0; ; round++) {
-    const lastRound = round >= MAX_TOOL_ROUNDS;
+    if (round >= MAX_TOOL_ROUNDS) {
+      const text = `操作步骤较多，已暂停。界面当前在第 ${state.step} 步（${STEPS[state.step - 1]}），可以说“继续”。`;
+      addBubble("ai", text);
+      chat.history.push({role:"assistant", content:text, step:state.step});
+      break;
+    }
     const bubble = addBubble("ai");
     bubble.classList.add("typing");
 
     // ① 问模型：把完整 messages + 工具说明书发出去。
     //    💡 tool call 要点：模型没有记忆，每轮都要发完整历史（包括之前的请求单和工具结果）。
-    //    最后一轮用 tool_choice:"none" 禁止再调工具，逼模型用文字收尾。
+    //    达到上限直接暂停，避免额外请求诱发正文工具标记。
     const res = await requestModel({
       messages: chat.history,
       tools: TOOL_SCHEMAS,
-      toolChoice: lastRound ? "none" : "auto",
+      toolChoice: "auto",
       signal,
       onDelta: (text) => { if (gen === chat.gen) { const near = nearBottom(log); setBubble(bubble, text); follow(log, near); } },
     });
@@ -60,20 +65,19 @@ async function runAgentTurn(question) {
       const reply = await offlineCommand(question);
       const text = reply || res.text;
       finishBubble(bubble, text, res);
-      chat.history.push({ role: "assistant", content: text, step: state.step });
+      chat.history.push({ role: "assistant", content: text, reasoning_content: res.reasoning ?? undefined, step: state.step });
       break;
     }
 
     const calls = res.toolCalls || [];
 
     // 没有工具请求 = 模型给出了最终文字回复，回合结束。（⑤）
-    if (!calls.length || res.stopped || lastRound) {
+    if (!calls.length || res.stopped) {
       let text = res.text;
-      if (calls.length && lastRound) text = (text ? text + "\n\n" : "") + "（工具调用次数达到上限，已停止。）";
       if (res.mode === "explain" && text && !uiChanged) text = stripGuidance(text);
       if (!text && res.failed) text = "讲解服务暂时不可用，请继续操作左侧流程。";
       finishBubble(bubble, text, res);
-      if (text) chat.history.push({ role: "assistant", content: text, step: state.step });
+      if (text) chat.history.push({ role: "assistant", content: text, reasoning_content: res.reasoning ?? undefined, step: state.step });
       break;
     }
 

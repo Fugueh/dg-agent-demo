@@ -390,7 +390,7 @@ async function askLLM({ question = null } = {}) {
   if (res.mode === "explain" && text) text = stripGuidance(text);
   if (!text && res.failed) text = "讲解服务暂时不可用，请继续操作左侧流程。";
   finishBubble(bubble, text, res);
-  if (text) chat.history.push({ role: "assistant", content: text, step: state.step });
+  if (text) chat.history.push({ role: "assistant", content: text, reasoning_content: res.reasoning ?? undefined, step: state.step });
   endTurn();
 }
 

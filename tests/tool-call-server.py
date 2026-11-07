@@ -48,6 +48,7 @@ class FakeDeepSeek(BaseHTTPRequestHandler):
                     "</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search_ligands\">\n"
                     "<｜DSML｜parameter name=\"min_denticity\" string=\"false\">2</｜DSML｜parameter>\n"
                     "</｜DSML｜invoke>\n</｜DSML｜tool_calls>")
+            text = text.replace("｜DSML｜", "｜DSML｜ ").replace("tool_calls>", "calls>")
             chunks = [{"content": text[i:i + 5]} for i in range(0, len(text), 5)]
         elif last["role"] == "user" and "重复" in last["content"]:
             # 同一个 advance_step 既在 tool_calls 字段里，又写进了正文
@@ -67,7 +68,7 @@ class FakeDeepSeek(BaseHTTPRequestHandler):
                 {"tool_calls": [{"index": 0, "function": {"arguments": 'elements": ["S"]}'}}]},
             ]
         else:
-            chunks = [{"content": "找到 L41"}, {"content": "。"}]
+            chunks = [{"reasoning_content": "最终回复思考"}, {"content": "找到 L41"}, {"content": "。"}]
         for c in chunks:
             ev = {"choices": [{"index": 0, "delta": c, "finish_reason": None}]}
             self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
@@ -127,6 +128,10 @@ def main():
         assert not any(m["role"] == "user" and "请讲解" in m["content"] for m in sent), "工具结果被误判成自动讲解"
         assert "".join(e.get("delta", "") for e in events) == "找到 L41。"
         assert next(e for e in events if e.get("done"))["mode"] == "explain"
+        assert next(e for e in events if e.get("done"))["reasoning_content"] == "最终回复思考"
+        history.append({"role":"assistant", "content":"找到 L41。", "reasoning_content":"最终回复思考"})
+        sse(url + "/api/chat", {"step":1, "state":{}, "messages":history, "tools":tools})
+        assert next(m for m in RECEIVED[-1]["messages"] if m.get("content") == "找到 L41。")["reasoning_content"] == "最终回复思考"
         print("PASS: 第 2 轮原样回传 tool_calls / reasoning_content / tool_call_id，模式判断正确")
 
         # 模型把工具调用写进正文（DSML）：要截下来、转换成 tool_calls，用户看不到标记

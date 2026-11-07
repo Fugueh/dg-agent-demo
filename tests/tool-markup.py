@@ -89,3 +89,14 @@ text_calls = [{"id": "t1", "type": "function", "function": {"name": "advance_ste
 merged, added, dropped = tm.merge_tool_calls(native, text_calls)
 assert [c["id"] for c in merged] == ["n1", "t2"] and (added, dropped) == (1, 2), merged
 print("PASS: 原生与正文重复的调用只执行一次（参数按 JSON 内容比较）")
+
+# V4.1 官方编码样例，保留全角竖线与标签前空格。
+v41 = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="function_name">\n<｜DSML｜ parameter name="param" string="true">string_value</｜DSML｜ parameter>\n<｜DSML｜ parameter name="count" string="false">5</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
+check("V4.1 官方样例", v41, "", [("function_name", {"param":"string_value", "count":5})])
+for prefix in ['｜DSML｜ ', '｜｜DSML｜｜ ', '|DSML| ', ' | | DSML | | ']:
+ for wrapper in ['calls','toolcalls','tool_calls','function_calls']:
+  text=f'<{prefix}{wrapper}><{prefix}invoke name="advance_step"></{prefix}invoke></{prefix}{wrapper}>'
+  check(f"V4.1 {prefix} {wrapper}",text,"",[("advance_step",{})])
+check("孤立闭合", '说明</｜DSML｜ invoke>\n</｜DSML｜ calls>后续', '说明\n后续', [])
+check("缺包装", '<｜DSML｜ invoke name="advance_step"/></｜DSML｜ calls>', '', [('advance_step',{})])
+check("未知标签", '<｜DSML｜ unknown>文字', '<｜DSML｜ unknown>文字', [])

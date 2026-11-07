@@ -28,15 +28,17 @@
 import itertools
 import json
 import re
+import sys
 
 _ids = itertools.count(1)
 
 # “｜DSML｜”前缀：全角或半角竖线，中间可能有空格；也允许没有前缀
-_P = r"(?:[｜|][｜|\s]*DSML[｜|\s]*[｜|])?"
+_P = r"\s*(?:[｜|][｜|\s]*DSML[｜|\s]*[｜|])?\s*"
 # 可能是一段标记的开头（用于在正文里定位）
-START = re.compile(r"<[｜|][｜|\s]*DSML[｜|\s]*[｜|]|<(?:tool_calls|function_calls)>|<invoke\s+name=")
+START = re.compile(r"<\s*/?\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]|<\s*(?:calls|tool_calls|toolcalls|function_calls)>|<\s*invoke\s+name=")
+ORPHAN = re.compile(r"<\s*/\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]\s*(?:invoke|calls|tool_calls|toolcalls|function_calls)\s*>")
 # 标记块的起始标签：外层包装（tool_calls / function_calls）或单独的 invoke
-OPEN = re.compile(rf"<{_P}(tool_calls|function_calls|invoke)\b")
+OPEN = re.compile(rf"<{_P}(calls|tool_calls|toolcalls|function_calls|invoke)\b")
 INVOKE_SELF_CLOSING = re.compile(rf"<{_P}invoke\s+name=\"([^\"]+)\"\s*/>")
 INVOKE_OPEN = re.compile(rf"<{_P}invoke\s+name=\"([^\"]+)\"\s*>")
 INVOKE_CLOSE = re.compile(rf"</{_P}invoke\s*>")
@@ -144,13 +146,20 @@ class StreamFilter:
             if m.start():
                 yield self.buf[:m.start()]
                 self.buf = self.buf[m.start():]
+            orphan = ORPHAN.match(self.buf)
+            if orphan:
+                sys.stderr.write(f"删除孤立 DSML 闭合标签：{orphan.group(0)!r}\n")
+                self.buf = self.buf[orphan.end():]
+                continue
             end = _block_end(self.buf)
             if end == -1:                    # 看着像、其实不是标记：放行一个字符继续找
+                sys.stderr.write(f"未知 DSML 标签：{self.buf[:200]!r}\n")
                 yield self.buf[0]
                 self.buf = self.buf[1:]
                 continue
             if end is None:                  # 标记还没收完
                 if final:                    # 流已结束仍未闭合：拒绝，原样显示
+                    sys.stderr.write(f"拒绝未闭合 DSML：{self.buf[:200]!r}\n")
                     self.rejected += 1
                     yield self.buf
                     self.buf = ""
@@ -160,6 +169,7 @@ class StreamFilter:
             self.calls += calls
             if rejected_text:
                 self.rejected += 1
+                sys.stderr.write(f"拒绝 DSML：{rejected_text[:200]!r}\n")
                 yield rejected_text
 
 

@@ -217,8 +217,8 @@ def to_api_message(m):
             out["tool_calls"] = m["tool_calls"]
             # ⚠️ 坑：DeepSeek 思考模式（deepseek-flash / v4 等）要求：
             # 带 tool_calls 的 assistant 消息，必须把它的 reasoning_content 原样回传，否则 400。
-            if m.get("reasoning_content"):
-                out["reasoning_content"] = m["reasoning_content"]
+        if "reasoning_content" in m:
+            out["reasoning_content"] = m["reasoning_content"]
         return out
     if role == "tool":
         return {"role": "tool", "tool_call_id": m.get("tool_call_id"), "content": content or ""}
@@ -312,6 +312,7 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
         sys.stderr.write(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个\n")
     if text_filter.rejected:
         sys.stderr.write(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示\n")
+    meta["markup_stats"] = {"native":len(calls), "converted":len(text_filter.calls), "rejected":text_filter.rejected}
     meta["reasoning_content"] = "".join(reasoning)
 
 
@@ -430,6 +431,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.sse(dict(tool_calls=meta["tool_calls"],
                                   reasoning_content=meta.get("reasoning_content") or None))
                 return self.sse(dict(done=True, source=source, mode=mode,
+                                     reasoning_content=meta.get("reasoning_content"),
                                      truncated=meta.get("finish_reason") == "length"))
             except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
                 error = f"{type(e).__name__}: {e}"[:200]
