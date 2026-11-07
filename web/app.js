@@ -1,4 +1,7 @@
-/* 前端掌控流程状态，DeepSeek 只负责讲解：每步完成后把 state 摘要发给 /api/chat。 */
+/* 前端掌控流程状态。DeepSeek 负责讲解，并可以通过工具调用（tool call）操作界面：
+   模型只能“请求”调用 web/agent/tool-schemas.js 里列出的四个工具，
+   真正执行的是本文件里的业务动作层（selectLigand / selectMetal / advanceStep / searchLigands），
+   按钮、下拉菜单和聊天共用这一套。整体说明见 docs/HOW_TOOL_CALL_WORKS.md。 */
 "use strict";
 
 const STEPS = ["输入配体", "选择离子", "构建模型", "计算方案", "执行计算", "结果解析", "导出报告"];
@@ -86,7 +89,7 @@ function compareSummary() {
 function stateSummary() {
   const L = state.ligand, M = state.metal, S = state.system;
   const out = { step: state.step, step_name: STEPS[state.step - 1], note: "演示数据为预计算结果" };
-  out.catalog = LIGANDS.map(({id,name,series,kappa,denticity,donor_elem,note,client}) => ({id,name,series,kappa,denticity,donor_elem,note,client}));
+  // 配体目录由后端附在系统提示词里（server.py build_messages），这里不再重复发送
   if (L) out.ligand = { id: L.id, name: L.name, formula: L.formula, smiles: L.smiles, kappa: L.kappa, denticity: L.denticity, donor_elem: L.donor_elem, note: L.note || undefined };
   if (M) out.metal = { label: M.label, charge: M.charge, mult: M.mult, config: M.config, n_hydrate: M.n_hydrate, family: M.family };
   if (S) {
@@ -143,7 +146,133 @@ function stripGuidance(text) {
 }
 
 
-/* Explicit selections are local actions, so they also work without an LLM connection. */
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 业务动作层（Actions）
+ *
+ * 在 tool call 里的位置：工具真正“干活”的地方（第 ③ 步的最后一环）。
+ *
+ *   界面按钮 ─┐
+ *   下拉菜单 ─┼──►  selectLigand / selectMetal / advanceStep / searchLigands  ──► state ──► go() 重新渲染
+ *   聊天工具 ─┘        （只改 state、只做校验，不直接碰 DOM）
+ *
+ * 为什么这样分：
+ *   以前“选配体”有两条路径（下拉菜单、聊天正则），各写各的，行为不一致；
+ *   pickMetal 直接操作第 2 步面板上的按钮，换到别的步骤调用就会改错地方。
+ *   现在所有入口都调用同一个函数，校验规则只写一份，模型也绕不过去。
+ *
+ * 返回值统一为 { ok: true, ... } 或 { ok: false, error: "具体原因" }，
+ * 工具执行器会把它原样交给模型。
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+function stateBrief() {
+  return {
+    step: state.step, step_name: STEPS[state.step - 1],
+    ligand: state.ligand?.id || null, metal: state.metal?.key || null,
+    calculation_replayed: state.ran,
+  };
+}
+
+/** 换了配体：下游的离子、体系、计算回放全部作废 */
+function resetDownstream() {
+  state.metal = null; state.system = null; state.ran = false; state.maxStep = 1;
+  metalLoadSeq++;                                    // 正在加载的旧体系作废（见 selectMetal）
+  chat.narrated.clear();
+}
+
+function selectLigand(L, { how = "", query = null } = {}) {
+  if (!L) return { ok: false, error: "配体不存在。" };
+  if (state.ligand?.id !== L.id) resetDownstream();
+  state.ligand = L;
+  state.query = query ?? L.id;
+  L.how = how;
+  go(1, { speak: false });
+  return { ok: true, ligand: { id: L.id, name: L.name, kappa: L.kappa, denticity: L.denticity } };
+}
+
+function selectLigandById(id, how) {
+  const L = LIGAND_BY_ID[String(id || "").toUpperCase()];
+  if (!L) return { ok: false, error: `目录中没有 ${id}。编号不是连续的，可用 search_ligands 查找。` };
+  return selectLigand(L, { how });
+}
+
+/* 加载体系 JSON 是异步的。用户快速连点 A、B 两个离子时，A 的请求可能比 B 晚返回，
+   如果不处理，界面会显示离子 B、体系数据却是 A。每次加载记一个序号，返回时不是最新的就丢弃。 */
+let metalLoadSeq = 0;
+
+async function selectMetal(key) {
+  const M = metalOf(key);
+  if (!M) return { ok: false, error: `没有离子 ${key}。可选：${METALS.map((m) => m.key).join("、")}。` };
+  const L = state.ligand;
+  if (!L) return { ok: false, error: "尚未选择配体，请先选择配体。" };
+  if (!L.systems?.[M.key]) return { ok: false, error: `${L.id} 没有与 ${M.label} 的预计算体系。` };
+  if (state.metal?.key === M.key && state.system) {
+    return { ok: true, unchanged: true, metal: { key: M.key, label: M.label } };
+  }
+  const seq = ++metalLoadSeq;
+  let system;
+  try {
+    system = await getJSON(`data/systems/${M.key}_${L.id}.json`);
+  } catch (e) {
+    return { ok: false, error: `体系数据加载失败：${e.message}` };
+  }
+  if (seq !== metalLoadSeq) return { ok: false, error: "这次选择已被更新的操作取代。" };
+  state.metal = M; state.system = system; state.ran = false; state.maxStep = 2;
+  go(2, { speak: false });
+  return { ok: true, metal: { key: M.key, label: M.label } };
+}
+
+/** 能否进入下一步。按钮的 disabled 和 advance_step 工具都用它，规则只写这一份。 */
+function canAdvance() {
+  if (state.step >= STEPS.length) return { ok: false, reason: "已经是最后一步（导出报告）。" };
+  if (state.step === 1 && !state.ligand) return { ok: false, reason: "尚未选择配体。" };
+  if (state.step === 2 && !(state.metal && state.system)) return { ok: false, reason: "尚未选择金属离子。" };
+  if (state.step === 5 && !state.ran) return { ok: false, reason: "计算日志回放尚未完成，请稍候。" };
+  return { ok: true };
+}
+
+function advanceStep({ speak = true } = {}) {
+  const check = canAdvance();
+  if (!check.ok) return { ok: false, error: `不能进入下一步：${check.reason}` };
+  const from = state.step;
+  go(from + 1, { speak });
+  return { ok: true, from, to: state.step, step_name: STEPS[state.step - 1] };
+}
+
+/** 按配位信息筛选配体。只读，不改界面。 */
+async function searchLigands({ query, donor_elements = [], exclude_elements = [], min_denticity, denticity,
+                               series, client_only = false, limit = 4 } = {}) {
+  const pick = (l, i) => ({
+    no: i + 1, id: l.id, name: l.name, kappa: l.kappa, denticity: l.denticity,
+    donor_elements: l.metadata?.donor_elements || [], series: l.series, client: !!l.client, note: l.note || undefined,
+  });
+  if (query) {                                       // 按 SMILES / 编号 / 名称精确匹配（后端可用 RDKit 规范化）
+    const r = await getJSON("/api/match", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query }) });
+    if (!r.matched) {
+      return { ok: true, total_matched: 0, candidates: [],
+        basis: r.reason === "invalid_smiles" ? "无法解析该 SMILES。" : "该结构不在预置目录中，没有预计算结果。" };
+    }
+    return { ok: true, total_matched: 1, candidates: [pick(LIGAND_BY_ID[r.ligand_id], 0)], basis: `按${r.how}匹配` };
+  }
+  const has = (l, e) => (l.metadata?.donor_elements || []).includes(e);
+  const hits = LIGANDS.filter((l) =>
+    donor_elements.every((e) => has(l, e)) &&
+    !exclude_elements.some((e) => has(l, e)) &&
+    (min_denticity == null || l.denticity >= min_denticity) &&
+    (denticity == null || l.denticity === denticity) &&
+    (!series || l.series === series) &&
+    (!client_only || l.client));
+  return {
+    ok: true, total_matched: hits.length,
+    candidates: hits.slice(0, Math.min(Math.max(limit, 1), 6)).map(pick),
+    basis: "按预置模型的实际配位元素（donor_elements）和齿数筛选，不是结合性能排名。",
+  };
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 离线兜底：没有模型时，用正则识别几种明确的指令，调用上面同一套动作
+ * （在线时由模型通过工具调用完成，不走这里）
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
 function resolveLigandSelection(question, catalog) {
   const q = question.trim();
   if (/不要|别选|不选|不使用|不计算|不想|取消|为什么|是否|能否|比较|区别|推荐|怎么样|如何|吗|？|\?/.test(q)) return null;
@@ -164,50 +293,79 @@ function resolveLigandSelection(question, catalog) {
   return ligand ? {ligand} : {error:'预置目录中没有 ' + targets[0] + '，请从配体下拉菜单选择。'};
 }
 
-function selectLigandFromChat(question) {
-  const result = resolveLigandSelection(question, LIGANDS);
-  if (!result) return false;
-  let response = result.error;
-  if (result.ligand) {
-    const L = result.ligand;
-    if (state.ligand?.id !== L.id) {
-      state.metal = null; state.system = null; state.ran = false; state.maxStep = 1;
-      chat.narrated.clear();
-    }
-    state.ligand = L; state.query = L.id; L.how = '聊天指定';
-    go(1, {speak:false});
-    response = '已选择 ' + L.id + '（' + L.name + '），左侧已同步。';
+/** 识别并执行一条离线指令。认得就执行并返回回复文本；不认得返回 null。 */
+async function offlineCommand(question) {
+  const q = question.trim();
+  const sel = resolveLigandSelection(q, LIGANDS);
+  if (sel) {
+    if (sel.error) return sel.error;
+    const r = selectLigand(sel.ligand, { how: "聊天指定" });
+    return r.ok ? `已选择 ${sel.ligand.id}（${sel.ligand.name}），左侧已同步。` : r.error;
   }
-  addBubble('user', question); addBubble('ai', response);
-  chat.history.push({role:'user',content:question,step:state.step}, {role:'assistant',content:response,step:state.step});
-  return true;
+  if (/^(请)?(继续|下一步|进入下一步|开始计算)[。！!\s]*$/.test(q)) {
+    const r = advanceStep();
+    return r.ok ? `已进入第 ${r.to} 步：${r.step_name}。` : r.error;
+  }
+  if (!/推荐|希望|想要|多齿|硫配位/.test(q) || /不要|不含|排除|不希望/.test(q)) return null;
+  const donor_elements = [["硫", "S"], ["氮", "N"], ["氧", "O"]].filter(([w]) => q.includes(w)).map(([, s]) => s);
+  const exact = [["单齿", 1], ["双齿", 2], ["二齿", 2], ["三齿", 3], ["四齿", 4]].find(([w]) => q.includes(w));
+  const r = await searchLigands({ donor_elements, min_denticity: /多齿/.test(q) ? 2 : undefined, denticity: exact?.[1] });
+  if (!r.candidates.length) return "目录中没有同时满足这些配位条件的配体，请调整条件。";
+  return "按预置模型的配位信息推荐（不是结合性能排名）：\n\n" +
+    r.candidates.map((c) => `• ${c.id} ${c.name}：${c.kappa}${c.note ? "；" + c.note : ""}`).join("\n\n") +
+    `\n\n可以说“选择 ${r.candidates[0].id}”，再说“下一步”。`;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 对话入口
+ *   在线（DeepSeek 或模拟模型）→ 用户提问交给 runAgentTurn（web/agent/agent-loop.js），模型通过工具操作界面
+ *   离线                        → 先试 offlineCommand，认不出再用预写文本
+ *   自动讲解（question 为空）    → 不给工具，只讲解
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
-function handleWorkflowChat(question) {
-  const reply = text => { addBubble('user', question); addBubble('ai', text); chat.history.push({role:'user',content:question,step:state.step},{role:'assistant',content:text,step:state.step}); return true; };
-  if (/^(请)?(继续|下一步|进入下一步|开始计算)[。！!\s]*$/.test(question.trim())) {
-    const blocked = state.step === 1 && !state.ligand ? '请先指定配体编号。' : state.step === 2 && (!state.metal || !state.system) ? '请先选择金属离子并等待模型载入。' : state.step === 5 && !state.ran ? '请等待演示计算回放完成。' : null;
-    if (blocked) return reply(blocked);
-    if (state.step === 7) return reply('已到报告步骤。');
-    reply('已进入下一步。'); go(state.step + 1); return true;
-  }
-  if (!/推荐|希望|想要|多齿|硫配位/.test(question) || /不要|不含|排除|不希望/.test(question)) return false;
-  const elements = [['硫','S'],['氮','N'],['氧','O']].filter(([word])=>question.includes(word)).map(([,symbol])=>symbol);
-  const exact = [['单齿',1],['双齿',2],['二齿',2],['三齿',3],['四齿',4]].find(([word])=>question.includes(word));
-  const hits = LIGANDS.filter(l => elements.every(e => l.metadata?.donor_elements.includes(e)) && (!/多齿/.test(question) || l.denticity >= 2) && (!exact || l.denticity === exact[1])).slice(0,4);
-  return reply(hits.length ? '按预置模型的配位信息推荐（不是结合性能排名）：\n\n'+hits.map(l=>'• '+l.id+' '+l.name+'：'+l.kappa+(l.note ? '；'+l.note : '')).join('\n\n')+'\n\n可以说“选择 '+hits[0].id+'”，再说“下一步”。' : '目录中没有同时满足这些配位条件的配体，请调整条件。');
+/** 当前是否有模型可用（决定用户提问走工具调用还是离线兜底） */
+function modelAvailable() { return chat.llm === "online" || chat.llm === "mock"; }
+
+/** 开始一轮对话：锁住输入框，准备“停止”按钮。返回本轮的代号 gen。 */
+function beginTurn() {
+  chat.busy = true;
+  chat.ctrl = new AbortController();
+  $("#chat-send").disabled = true;
+  $("#chat-stop").hidden = false;
+  return (chat.gen = (chat.gen || 0) + 1);           // 清屏会让 gen 变化，旧回合的回调据此作废
+}
+
+function endTurn() {
+  chat.busy = false;
+  chat.ctrl = null;
+  $("#chat-send").disabled = false;
+  $("#chat-stop").hidden = true;
+}
+
+/** 给一个 AI 气泡收尾：去掉打字动画，加上来源说明 */
+function finishBubble(bubble, text, res) {
+  setBubble(bubble, text || (res.stopped ? "（已停止）" : ""));
+  bubble.classList.remove("typing");
+  const notes = [];
+  if (res.source === "fallback") notes.push(`离线讲解${res.error ? "（DeepSeek 未连通）" : ""}`);
+  if (res.source === "mock") notes.push("模拟模型");
+  if (res.truncated) notes.push("回答达到长度上限被截断，可在 config.json 调大 max_tokens");
+  if (res.stopped) notes.push("已停止生成");
+  if (notes.length) bubble.append(el(`<span class="src">${esc(notes.join("　·　"))}</span>`));
 }
 
 async function askLLM({ question = null } = {}) {
   if (chat.busy) return;
-  if (question && selectLigandFromChat(question)) return;
-  if (question && handleWorkflowChat(question)) return;
-  chat.busy = true;
-  chat.ctrl = new AbortController();
-  const gen = (chat.gen = (chat.gen || 0) + 1);       // 清屏后旧请求的回调不再写入
-  $("#chat-send").disabled = true;
-  $("#chat-stop").hidden = false;
+  if (question && modelAvailable()) return runAgentTurn(question);
+  if (question) {
+    const reply = await offlineCommand(question);
+    if (reply) {
+      addBubble("user", question); addBubble("ai", reply);
+      chat.history.push({ role: "user", content: question, step: state.step }, { role: "assistant", content: reply, step: state.step });
+      return;
+    }
+  }
+  const gen = beginTurn();
   if (question) {
     chat.history.push({ role: "user", content: question, step: state.step });
     addBubble("user", question);
@@ -215,62 +373,26 @@ async function askLLM({ question = null } = {}) {
   const bubble = addBubble("ai");
   bubble.classList.add("typing");
   const log = $("#chat-log");
-  let text = "", source = "", error = null, truncated = false, stopped = false, mode = "";
-  try {
-    const resp = await fetch("/api/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.ctrl.signal,
-      body: JSON.stringify({ step: state.step, state: stateSummary(), messages: question ? chat.history : [] }),
-    });
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 2);
-        if (!line.startsWith("data:")) continue;
-        const ev = JSON.parse(line.slice(5));
-        if (gen !== chat.gen) continue;
-        if (ev.delta) { const near = nearBottom(log); text += ev.delta; setBubble(bubble, text); follow(log, near); }
-        if (ev.done) { source = ev.source; error = ev.error; truncated = !!ev.truncated; mode = ev.mode || ""; }
-      }
-    }
-  } catch (e) {
-    if (e.name === "AbortError") stopped = true;
-    else { text = text || "讲解服务暂时不可用，请继续操作左侧流程。"; error = String(e); }
-  }
+  const res = await requestModel({
+    messages: question ? chat.history : [],
+    signal: chat.ctrl.signal,
+    onDelta: (text) => { if (gen === chat.gen) { const near = nearBottom(log); setBubble(bubble, text); follow(log, near); } },
+  });
   if (gen !== chat.gen) return;                       // 已清屏：这条回复丢弃
+  let text = res.text;
   // 技术提问的兜底：模型若仍在末尾加了“请点击…”，这里去掉（流式过程中已显示，收尾时纠正）
-  if (mode === "explain" && text) {
-    const cleaned = stripGuidance(text);
-    if (cleaned !== text) { text = cleaned; setBubble(bubble, text); }
-  }
-  setBubble(bubble, text || (stopped ? "（已停止）" : ""));
-  bubble.classList.remove("typing");
-  const notes = [];
-  if (source === "fallback") notes.push(`离线讲解${error ? "（DeepSeek 未连通）" : ""}`);
-  if (truncated) notes.push("回答达到长度上限被截断，可在 config.json 调大 max_tokens");
-  if (stopped) notes.push("已停止生成");
-  if (notes.length) bubble.append(el(`<span class="src">${esc(notes.join("　·　"))}</span>`));
+  if (res.mode === "explain" && text) text = stripGuidance(text);
+  if (!text && res.failed) text = "讲解服务暂时不可用，请继续操作左侧流程。";
+  finishBubble(bubble, text, res);
   if (text) chat.history.push({ role: "assistant", content: text, step: state.step });
-  chat.busy = false;
-  chat.ctrl = null;
-  $("#chat-send").disabled = false;
-  $("#chat-stop").hidden = true;
+  endTurn();
 }
 
 function clearChat() {
   chat.ctrl?.abort();
   chat.gen = (chat.gen || 0) + 1;
   chat.history = [];
-  chat.busy = false;
-  chat.ctrl = null;
-  $("#chat-send").disabled = false;
-  $("#chat-stop").hidden = true;
+  endTurn();
   $("#chat-log").replaceChildren();
   addBubble("ai", "对话已清空。左侧流程不受影响，可以继续操作或提问。");
 }
@@ -278,11 +400,13 @@ function clearChat() {
 /* 每步首次到达时讲解一次；回退再前进不重复讲 */
 function narrate() {
   if (state.step === 2 && !state.metal) return;      // 未选离子时状态里全是“—”，等选了再讲
+  if (chat.busy) return;                             // 正在回答别的问题：这次不插话
   const key = `${state.step}|${state.ligand?.id}|${state.metal?.key}`;
   if (chat.narrated.has(key)) return;
   chat.narrated.add(key);
   askLLM();
 }
+
 /* ---------- 步骤条与导航 ---------- */
 function renderSteps() {
   $("#steps").replaceChildren(...STEPS.map((t, i) => {
@@ -357,7 +481,7 @@ RENDER[1] = (panel) => {
   for (const ex of EXAMPLES) $("#examples", panel).append(btn(ex.label, () => { input.value = ex.q; identify(); }, { ghost: true }));
   $("#smi-go", panel).onclick = identify;
   input.onkeydown = (e) => { if (e.key === "Enter") identify(); };
-  panel.append(actions(btn("下一步：选择金属离子", () => go(2), { disabled: !state.ligand })));
+  panel.append(actions(btn("下一步：选择金属离子", () => advanceStep(), { disabled: !canAdvance().ok })));
   if (state.ligand) showLigand(state.ligand, state.ligand.how);
 };
 
@@ -384,7 +508,7 @@ async function identify() {
   const r = await getJSON("/api/match", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: q }) });
   const next = $(".actions button", $("#panel"));
   if (!r.matched) {
-    state.ligand = null; state.metal = null; state.system = null; state.ran = false; state.maxStep = 1;
+    state.ligand = null; resetDownstream();
     next.disabled = true;
     renderSteps();
     if (r.reason === "invalid_smiles") {
@@ -400,13 +524,7 @@ async function identify() {
     addBubble("ai", "这个配体不在当前配体目录中。您可以选择目录中的配体，例如 L19。");
     return;
   }
-  const L = LIGAND_BY_ID[r.ligand_id];
-  L.how = r.how;
-  const changed = state.ligand?.id !== L.id;
-  state.ligand = L;
-  if (changed) { state.metal = null; state.system = null; state.ran = false; state.maxStep = 1; renderSteps(); }
-  showLigand(L, r.how);
-  next.disabled = false;
+  selectLigand(LIGAND_BY_ID[r.ligand_id], { how: r.how, query: q });   // 和聊天工具走同一个动作
   narrate();
 }
 
@@ -428,20 +546,13 @@ RENDER[2] = (panel) => {
     b.onclick = () => pickMetal(m);
     box.append(b);
   }
-  panel.append(actions(btn("上一步", () => go(1), { ghost: true }), btn("下一步：构建配合物模型", () => go(3), { disabled: !state.metal })));
+  panel.append(actions(btn("上一步", () => go(1), { ghost: true }), btn("下一步：构建配合物模型", () => advanceStep(), { disabled: !canAdvance().ok })));
 };
 
 async function pickMetal(m) {
-  if (state.metal?.key !== m.key) {
-    state.metal = m;
-    state.system = await getJSON(`data/systems/${m.key}_${state.ligand.id}.json`);
-    state.ran = false;
-    state.maxStep = 2;
-  }
-  for (const b of document.querySelectorAll("#metals .metal")) b.setAttribute("aria-pressed", b.querySelector(".sym").textContent === m.label);
-  $(".actions button:last-child", $("#panel")).disabled = false;
-  renderSteps();
-  narrate();
+  const r = await selectMetal(m.key);                 // 和聊天工具走同一个动作
+  if (r.ok) narrate();
+  else if (!/取代/.test(r.error)) addBubble("ai", r.error);
 }
 /* ---------- 第 3 步：构建配合物模型 ---------- */
 let viewer = null;
@@ -511,7 +622,7 @@ RENDER[3] = (panel) => {
       </div>
     </div>
   </div>`));
-  panel.append(actions(btn("上一步", () => go(2), { ghost: true }), btn("下一步：计算方案", () => go(4))));
+  panel.append(actions(btn("上一步", () => go(2), { ghost: true }), btn("下一步：计算方案", () => advanceStep())));
   requestAnimationFrame(() => show3D($("#v3d", panel), S.xyz, S.coordination));
 };
 
@@ -538,7 +649,7 @@ RENDER[4] = (panel) => {
     <p class="note">选择依据：revDSD-PBEP86 在团队以 DLPNO-CCSD(T)/ma-ZORA-def2-TZVPP 为参考的 f 区取代反应基准测试中误差最小；几何与振动对方法不敏感，用双 ζ 基组即可。</p>
     ${dev.length ? `<div class="flag"><b>本体系与标准方案的差别</b><br>${dev.map(esc).join("<br>")}</div>` : `<div class="msg ok">本体系四个物种全部按标准方案计算。</div>`}
   </div>`));
-  panel.append(actions(btn("上一步", () => go(3), { ghost: true }), btn("开始计算", () => go(5))));
+  panel.append(actions(btn("上一步", () => go(3), { ghost: true }), btn("开始计算", () => advanceStep())));
 };
 /* ---------- 第 5 步：执行计算（回放真实日志） ---------- */
 function jobsOf() {
@@ -570,7 +681,7 @@ RENDER[5] = (panel) => {
     <pre class="log" id="log" aria-label="ORCA 日志片段"></pre>
   </div>`));
   $("#jobs", panel).append(...jobsOf().map((j) => el(`<div class="job" id="job-${j.key}"><b>${esc(j.title)}</b>${esc(j.role)}<div class="st">等待</div></div>`)));
-  const nextBtn = btn("下一步：结果解析", () => go(6), { disabled: !state.ran });
+  const nextBtn = btn("下一步：结果解析", () => advanceStep(), { disabled: !state.ran });
   const runBtn = btn(state.ran ? "重新回放" : "开始", () => runReplay(runBtn, nextBtn));
   panel.append(actions(btn("上一步", () => go(4), { ghost: true }), runBtn, nextBtn));
   if (state.ran) { finishJobs(); setProgress(100, "已载入预计算结果"); }
@@ -721,7 +832,7 @@ RENDER[6] = (panel) => {
     ${S.usable !== "Y" ? `<div class="flag"><b>需要注意（CHECK）</b><br>${splitFlags(S.flags).map(esc).join("<br>")}</div>` : ""}
     <p class="note">ΔG = ΔE(revDSD-PBEP86-D4/ma-ZORA-def2-TZVPP) + ΔG 校正(PBE0-D4/def2-SVP 频率)。比较的是同一模型、同一级别下的热力学趋势。</p>
   </div>`));
-  panel.append(actions(btn("上一步", () => go(5), { ghost: true }), btn("下一步：导出报告", () => go(7))));
+  panel.append(actions(btn("上一步", () => go(5), { ghost: true }), btn("下一步：导出报告", () => advanceStep())));
 };
 /* ---------- 第 7 步：导出报告 ---------- */
 function buildReport() {
@@ -731,7 +842,7 @@ function buildReport() {
   const dev = deviations(S);
   const now = new Date().toLocaleString("zh-CN", { hour12: false });
   // 只取第 7 步自己生成的解读，避免把前面步骤（或未生成完）的讲解串进报告
-  const narration = chat.history.filter((m) => m.role === "assistant" && m.step === 7).map((m) => m.content).slice(-1)[0] || "";
+  const narration = chat.history.filter((m) => m.role === "assistant" && m.step === 7 && m.content && !m.tool_calls).map((m) => m.content).slice(-1)[0] || "";
   return `<h1>配体取代反应自由能计算报告</h1>
     <p>${esc(L.id)}（${esc(L.name)}）与 ${esc(M.label)}　·　生成于 ${esc(now)}　·　<b>演示数据为预计算结果</b></p>
     <h2>1. 反应</h2>
@@ -789,11 +900,13 @@ async function refreshStatus() {
   pill.className = "pill";
   try {
     const st = await getJSON("/api/status");
-    pill.textContent = { online: `讲解：DeepSeek（${st.model}）`, unreachable: "讲解：DeepSeek 未连通，使用离线讲解" }[st.llm] || "讲解：离线模式";
-    pill.className = "pill " + (st.llm === "online" ? "on" : "off");
-    $("#chat-model").textContent = st.llm === "online" ? st.model : "离线讲解（未连接 DeepSeek）";
+    chat.llm = st.llm;                                  // 决定用户提问走工具调用还是离线兜底（modelAvailable）
+    pill.textContent = { online: `讲解：DeepSeek（${st.model}）`, mock: "讲解：模拟模型（演示 tool call）",
+      unreachable: "讲解：DeepSeek 未连通，使用离线讲解" }[st.llm] || "讲解：离线模式";
+    pill.className = "pill " + (st.llm === "online" || st.llm === "mock" ? "on" : "off");
+    $("#chat-model").textContent = st.llm === "online" ? st.model : st.llm === "mock" ? "模拟模型（--mock）" : "离线讲解（未连接 DeepSeek）";
     return st.llm;
-  } catch { pill.textContent = "讲解：后端未连接"; return "error"; }
+  } catch { chat.llm = "error"; pill.textContent = "讲解：后端未连接"; return "error"; }
 }
 
 /* ---------- 对话框工具：清屏、全屏/还原、拖动改宽、停止 ---------- */
@@ -909,6 +1022,7 @@ async function init() {
   applyTheme(localStorage.getItem("demo-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   [LIGANDS, METALS, window.WATER] = await Promise.all([getJSON("data/ligands.json"), getJSON("data/metals.json"), getJSON("data/water.json")]);
   LIGAND_BY_ID = Object.fromEntries(LIGANDS.map((l) => [l.id, l]));
+  TOOL_SCHEMAS = buildToolSchemas(LIGANDS, METALS);    // 工具说明书里的编号枚举取自真实目录
   await refreshStatus();
   initSettings();
   initChatTools();

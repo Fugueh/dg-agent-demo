@@ -71,6 +71,9 @@ def static_checks():
         check(f"前端库 {f}", (HERE / "web" / "vendor" / f).exists())
     for f in ("system.md", "fallback_step1.md", "fallback_step6.md"):
         check(f"提示词 {f}", (HERE / "prompts" / f).exists())
+    for f in ("tool-schemas.js", "model-client.js", "tool-executor.js", "agent-loop.js"):
+        check(f"工具调用 agent/{f}", (HERE / "web" / "agent" / f).exists())
+    check("模拟模型 mock_llm.py", (HERE / "mock_llm.py").exists())
 
 
 def server_checks(config):
