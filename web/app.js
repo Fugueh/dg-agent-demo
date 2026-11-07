@@ -86,6 +86,7 @@ function compareSummary() {
 function stateSummary() {
   const L = state.ligand, M = state.metal, S = state.system;
   const out = { step: state.step, step_name: STEPS[state.step - 1], note: "演示数据为预计算结果" };
+  out.catalog = LIGANDS.map(({id,name,series,kappa,denticity,donor_elem,note,client}) => ({id,name,series,kappa,denticity,donor_elem,note,client}));
   if (L) out.ligand = { id: L.id, name: L.name, formula: L.formula, smiles: L.smiles, kappa: L.kappa, denticity: L.denticity, donor_elem: L.donor_elem, note: L.note || undefined };
   if (M) out.metal = { label: M.label, charge: M.charge, mult: M.mult, config: M.config, n_hydrate: M.n_hydrate, family: M.family };
   if (S) {
@@ -141,8 +142,67 @@ function stripGuidance(text) {
   return parts.join("").trim();
 }
 
+
+/* Explicit selections are local actions, so they also work without an LLM connection. */
+function resolveLigandSelection(question, catalog) {
+  const q = question.trim();
+  if (/不要|别选|不选|不使用|不计算|不想|取消|为什么|是否|能否|比较|区别|推荐|怎么样|如何|吗|？|\?/.test(q)) return null;
+  if (/^(?:请)?(?:帮我|给我)?(?:随便|任意|随机)(?:选|选择)(?:一)?个配体[。！!\s]*$/.test(q)) {
+    const ligand = catalog.find(l => l.id === 'L06') || catalog[0];
+    return ligand ? {ligand} : {error:'当前配体目录为空。'};
+  }
+  const direct = /^(?:(?:好的|好|行)[，,\s]*)?(?:那就|那|就|确定|确认|我选|我要|请)?(?:帮我|给我)?(?:选择|选用|选|使用|用|计算|算|换成|切换到)?\s*L\s*0*\d{1,2}(?!\d)/i.test(q)
+    || /^(?:请)?(?:帮我|给我)?(?:选择|选用|选|使用|用|计算|算|换成|切换到)/.test(q);
+  const bare = /^L\s*0*\d{1,2}$/i.test(q) || catalog.some(l => l.name === q);
+  if (!direct && !bare) return null;
+  const ids = [...q.matchAll(/\bL\s*0*(\d{1,2})(?!\d)/gi)].map(m => 'L' + Number(m[1]).toString().padStart(2,'0'));
+  const names = catalog.filter(l => q.includes(l.name)).map(l => l.id);
+  const targets = [...new Set([...ids,...names])];
+  if (!targets.length) return null;
+  if (targets.length > 1) return {error:'一次只能选择一个配体，请明确指定一个编号。'};
+  const ligand = catalog.find(l => l.id === targets[0]);
+  return ligand ? {ligand} : {error:'预置目录中没有 ' + targets[0] + '，请从配体下拉菜单选择。'};
+}
+
+function selectLigandFromChat(question) {
+  const result = resolveLigandSelection(question, LIGANDS);
+  if (!result) return false;
+  let response = result.error;
+  if (result.ligand) {
+    const L = result.ligand;
+    if (state.ligand?.id !== L.id) {
+      state.metal = null; state.system = null; state.ran = false; state.maxStep = 1;
+      chat.narrated.clear();
+    }
+    state.ligand = L; state.query = L.id; L.how = '聊天指定';
+    go(1, {speak:false});
+    response = '已选择 ' + L.id + '（' + L.name + '），左侧已同步。';
+  }
+  addBubble('user', question); addBubble('ai', response);
+  chat.history.push({role:'user',content:question,step:state.step}, {role:'assistant',content:response,step:state.step});
+  return true;
+}
+
+
+function handleWorkflowChat(question) {
+  const reply = text => { addBubble('user', question); addBubble('ai', text); chat.history.push({role:'user',content:question,step:state.step},{role:'assistant',content:text,step:state.step}); return true; };
+  if (/^(请)?(继续|下一步|进入下一步|开始计算)[。！!\s]*$/.test(question.trim())) {
+    const blocked = state.step === 1 && !state.ligand ? '请先指定配体编号。' : state.step === 2 && (!state.metal || !state.system) ? '请先选择金属离子并等待模型载入。' : state.step === 5 && !state.ran ? '请等待演示计算回放完成。' : null;
+    if (blocked) return reply(blocked);
+    if (state.step === 7) return reply('已到报告步骤。');
+    reply('已进入下一步。'); go(state.step + 1); return true;
+  }
+  if (!/推荐|希望|想要|多齿|硫配位/.test(question) || /不要|不含|排除|不希望/.test(question)) return false;
+  const elements = [['硫','S'],['氮','N'],['氧','O']].filter(([word])=>question.includes(word)).map(([,symbol])=>symbol);
+  const exact = [['单齿',1],['双齿',2],['二齿',2],['三齿',3],['四齿',4]].find(([word])=>question.includes(word));
+  const hits = LIGANDS.filter(l => elements.every(e => l.metadata?.donor_elements.includes(e)) && (!/多齿/.test(question) || l.denticity >= 2) && (!exact || l.denticity === exact[1])).slice(0,4);
+  return reply(hits.length ? '按预置模型的配位信息推荐（不是结合性能排名）：\n\n'+hits.map(l=>'• '+l.id+' '+l.name+'：'+l.kappa+(l.note ? '；'+l.note : '')).join('\n\n')+'\n\n可以说“选择 '+hits[0].id+'”，再说“下一步”。' : '目录中没有同时满足这些配位条件的配体，请调整条件。');
+}
+
 async function askLLM({ question = null } = {}) {
   if (chat.busy) return;
+  if (question && selectLigandFromChat(question)) return;
+  if (question && handleWorkflowChat(question)) return;
   chat.busy = true;
   chat.ctrl = new AbortController();
   const gen = (chat.gen = (chat.gen || 0) + 1);       // 清屏后旧请求的回调不再写入
@@ -290,6 +350,10 @@ RENDER[1] = (panel) => {
   </div>`));
   const input = $("#smi", panel);
   input.value = state.query;
+  const select = el(`<select aria-label="配体目录"><option value="">选择配体：编号 · 名称 · 配位标签</option>${LIGANDS.map(l => `<option value="${esc(l.id)}">${esc(l.id + ' · ' + l.name + ' · ' + l.kappa + (l.client ? ' · ★甲方指定' : ''))}</option>`).join('')}</select>`);
+  select.value = state.ligand?.id || '';
+  select.onchange = () => { if (select.value) { input.value = select.value; identify(); } };
+  $('#examples', panel).append(select);
   for (const ex of EXAMPLES) $("#examples", panel).append(btn(ex.label, () => { input.value = ex.q; identify(); }, { ghost: true }));
   $("#smi-go", panel).onclick = identify;
   input.onkeydown = (e) => { if (e.key === "Enter") identify(); };
@@ -333,7 +397,7 @@ async function identify() {
     $("#lig-info").innerHTML = r.canonical ? `<dt>规范 SMILES</dt><dd class="mono">${esc(r.canonical)}</dd><dt>InChIKey</dt><dd class="mono">${esc(r.inchikey)}</dd>` : "";
     draw2D(can, r.canonical || q, () => { $("#lig-view").hidden = true; });
     msg.innerHTML = `<div class="msg err"><b>该体系暂无预计算结果。</b>格式校验通过，但它不在演示数据库中。真实计算（结构构建、几何优化、频率与高精度单点）需提交技术支持完成，通常需数天超算机时。</div>`;
-    addBubble("ai", "这个配体不在演示数据库中。界面中的结果均为预先完成的计算；如需对它进行真实计算，请联系技术支持提交任务。您可以先试试示例中的预置配体，例如 L19。");
+    addBubble("ai", "这个配体不在当前配体目录中。您可以选择目录中的配体，例如 L19。");
     return;
   }
   const L = LIGAND_BY_ID[r.ligand_id];
@@ -407,12 +471,27 @@ function show3D(container, xyz, coord) {
   if (!reduceMotion) viewer.spin("y", 0.4);
 }
 
+function substitutionFormula(M, L, k, hydrateOnly = false) {
+  const atom = s => '<mi mathvariant="normal">'+esc(s)+'</mi>';
+  const sub = (s,n) => '<msub>'+s+'<mn>'+n+'</mn></msub>';
+  const water = sub(atom('H'),2)+atom('O');
+  const coreMath = atom(M.element)+(/O2$/.test(M.key) ? sub(atom('O'),2) : '');
+  const coreTex = M.element+(/O2$/.test(M.key) ? 'O_2' : '');
+  const charge = (M.charge === 1 ? '' : M.charge)+'+';
+  const group = n => n ? sub('<mrow><mo>(</mo>'+water+'<mo>)</mo></mrow>',n) : '';
+  const species = product => '<msup><mrow><mo>[</mo>'+coreMath+(product ? '<mo>(</mo>'+atom(L.id)+'<mo>)</mo>' : '')+group(M.n_hydrate-(product?k:0))+'<mo>]</mo></mrow><mrow><mn>'+(M.charge===1?'':M.charge)+'</mn><mo>+</mo></mrow></msup>';
+  const texSpecies = product => String.raw`\left[\mathrm{`+coreTex+(product?'('+L.id+')':'')+(M.n_hydrate-(product?k:0)>0?'(H_2O)_{'+(M.n_hydrate-(product?k:0))+'}':'')+String.raw`}\right]^{`+charge+'}';
+  const tex = texSpecies(false)+(hydrateOnly?'':' + '+String.raw`\mathrm{`+L.id+String.raw`} \longrightarrow `+texSpecies(true)+' + '+k+String.raw`\,\mathrm{H_2O}`);
+  const body = species(false)+(hydrateOnly?'':'<mo>+</mo>'+atom(L.id)+'<mo>⟶</mo>'+species(true)+'<mo>+</mo><mn>'+k+'</mn>'+water);
+  return '<math xmlns="http://www.w3.org/1998/Math/MathML" display="'+(hydrateOnly?'inline':'block')+'" class="'+(hydrateOnly?'hydrate-formula':'reaction-equation')+'"><semantics><mrow>'+body+'</mrow><annotation encoding="application/x-tex">'+esc(tex)+'</annotation></semantics></math>';
+}
 RENDER[3] = (panel) => {
   const S = state.system, L = state.ligand, M = state.metal;
   const sh = S.coordination?.shell || [];
   panel.append(el(`<div>
     <h2>第 3 步　构建配合物模型</h2>
-    <p class="lede">配体按标记的配位原子进入 ${esc(M.label)} 的内配位层，置换 ${S.n_water} 个配位水。初始结构由 RDKit 带约束的构象生成与 GFN2-xTB 粗优化得到，这里显示的是之后经 DFT 优化的结构。</p>
+    <p class="lede">配体取代反应：配体 ${esc(L.id)} 取代金属水合物 ${substitutionFormula(M, L, S.n_water, true)} 上的 ${S.n_water} 个水。</p>
+    ${substitutionFormula(M, L, S.n_water)}
     <div class="grid2">
       <div>
         <div class="stage"><span class="tag">${complexF(M, L, S.n_water)}　DFT 优化结构　${S.complex.natoms} 原子</span><div class="v3d" id="v3d" role="img" aria-label="配合物三维结构，可拖动旋转"></div></div>
@@ -479,9 +558,12 @@ function logClass(line) {
 }
 
 RENDER[5] = (panel) => {
+  const S = state.system, L = state.ligand, M = state.metal;
   panel.append(el(`<div>
     <h2>第 5 步　执行计算（演示）</h2>
-    <p class="lede">四个物种依次做几何优化 + 频率，再做高精度单点。<b>演示模式</b>：下方回放的是预计算 ORCA 输出中的真实日志行，结束后载入结果文件。</p>
+    <p class="lede">对于配体取代反应</p>
+    ${substitutionFormula(M, L, S.n_water)}
+    <p class="lede">计算各物种的 Gibbs 自由能。四个物种依次做几何优化和频率计算，再做高精度单点计算。</p>
     <div class="jobs" id="jobs"></div>
     <div class="row" style="justify-content:space-between"><span id="run-label" class="muted">准备就绪</span><span id="run-pct" class="mono muted">0%</span></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="run-bar"><div></div></div>

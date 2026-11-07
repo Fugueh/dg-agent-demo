@@ -159,6 +159,8 @@ def step_prompt(step, mode):
 
 def build_messages(step, state, history, mode):
     system = read_prompt("system.md") + "\n\n" + step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
+    catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "note", "metadata")} for l in LIGANDS]
+    system += "\n推荐仅限以下目录，给3至4个并解释配位依据；不足则如实说明，不编造性能排名：\n" + json.dumps(catalog, ensure_ascii=False)
     facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
     msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
     for m in history[-12:]:                                 # 只带最近几轮，控制长度
