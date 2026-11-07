@@ -30,6 +30,9 @@ const call=(name,args)=>c.executeTool({id:'test',function:{name,arguments:JSON.s
  let release;c.getJSON=()=>new Promise(r=>release=r);
  const pending=call('select_metal',{metal:'Am'});await call('select_ligand',{ligand_id:'L19'});release({});assert.equal((await pending).ok,false);assert.equal(c.state.metal,null);
  console.log('PASS: switching ligand invalidates pending metal load');
- const pendingStop=call('select_metal',{metal:'Eu'});c.chat.gen++;release({});const stopped=await pendingStop;
- console.log('AUDIT: pending metal load after chat generation changes:',JSON.stringify({ok:stopped.ok,metal:c.state.metal?.key}));
+ const g=c.chat.gen;
+ const pendingStop=c.executeTool({id:'t',function:{name:'select_metal',arguments:'{"metal":"Eu"}'}},{isCancelled:()=>c.chat.gen!==g});
+ c.chat.gen++;release({});const stopped=await pendingStop;
+ assert.equal(stopped.ok,false);assert.equal(c.state.metal,null);
+ console.log('PASS: pending metal load is dropped after the chat turn is cleared');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -90,7 +90,7 @@ async function runAgentTurn(question) {
       // ③ 程序校验并执行。点了“停止”就不再执行，但仍要给每张请求单一个回执，历史才完整。
       const result = signal.aborted
         ? { ok: false, error: "用户点击了停止，此操作未执行。", state: stateBrief() }
-        : await executeTool(call);
+        : await executeTool(call, { isCancelled: () => gen !== chat.gen || signal.aborted });
       if (gen !== chat.gen) return;        // 执行期间（如加载体系数据时）用户清屏了
       if (result.ok && !result.unchanged && UI_CHANGING_TOOLS.has(call.function?.name)) uiChanged = true;
       showToolCall(call, result);

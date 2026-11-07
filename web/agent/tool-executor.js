@@ -29,7 +29,8 @@
 const TOOL_IMPLS = {
   search_ligands: (args) => searchLigands(args),
   select_ligand: (args) => selectLigandById(args.ligand_id, "对话中选择"),
-  select_metal: (args) => selectMetal(args.metal),
+  // 选离子要异步加载体系数据；加载期间用户清屏或停止，结果就不再落到界面上
+  select_metal: (args, ctx) => selectMetal(args.metal, { isCancelled: ctx.isCancelled }),
   // speak:false —— 先别自动讲解；等整轮工具调用结束、模型确认之后再讲（见 agent-loop.js）
   advance_step: () => advanceStep({ speak: false }),
 };
@@ -40,16 +41,18 @@ const UI_CHANGING_TOOLS = new Set(["select_ligand", "select_metal", "advance_ste
 /**
  * 执行一张请求单。
  * @param {{id: string, function: {name: string, arguments: string}}} call  模型给的 tool_call
+ * @param {object} [ctx]
+ * @param {() => boolean} [ctx.isCancelled]  本回合是否已被清屏或停止（异步工具在落地前检查）
  * @returns {Promise<object>}  一定返回对象，不抛异常。形如 { ok, ...数据或 error, state }
  */
-async function executeTool(call) {
+async function executeTool(call, ctx = {}) {
   const name = call?.function?.name;
-  const result = await runChecked(name, call?.function?.arguments);
+  const result = await runChecked(name, call?.function?.arguments, { isCancelled: () => false, ...ctx });
   // 每个结果都附上执行后的界面状态，模型据此确认“界面现在到底是什么样”
   return { ...result, state: stateBrief() };
 }
 
-async function runChecked(name, argsText) {
+async function runChecked(name, argsText, ctx) {
   // 检查 1：白名单
   if (!Object.hasOwn(TOOL_IMPLS, name)) {
     return { ok: false, error: `没有名为 ${name} 的工具。可用：${Object.keys(TOOL_IMPLS).join("、")}。` };
@@ -68,7 +71,7 @@ async function runChecked(name, argsText) {
   if (problem) return { ok: false, error: `参数错误：${problem}` };
   // 执行：业务动作内部还会做业务层面的检查（例如“没选配体不能选离子”）
   try {
-    return await TOOL_IMPLS[name](args);
+    return await TOOL_IMPLS[name](args, ctx);
   } catch (e) {
     return { ok: false, error: `执行出错：${e.message}` };
   }

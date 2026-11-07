@@ -199,7 +199,12 @@ function selectLigandById(id, how) {
    如果不处理，界面会显示离子 B、体系数据却是 A。每次加载记一个序号，返回时不是最新的就丢弃。 */
 let metalLoadSeq = 0;
 
-async function selectMetal(key) {
+/**
+ * @param {string} key  离子 key
+ * @param {object} [o]
+ * @param {() => boolean} [o.isCancelled]  由聊天工具调用时传入：加载期间用户清屏或点了停止，就不再落到界面上
+ */
+async function selectMetal(key, { isCancelled } = {}) {
   const M = metalOf(key);
   if (!M) return { ok: false, error: `没有离子 ${key}。可选：${METALS.map((m) => m.key).join("、")}。` };
   const L = state.ligand;
@@ -216,6 +221,7 @@ async function selectMetal(key) {
     return { ok: false, error: `体系数据加载失败：${e.message}` };
   }
   if (seq !== metalLoadSeq) return { ok: false, error: "这次选择已被更新的操作取代。" };
+  if (isCancelled?.()) return { ok: false, error: "对话已清空或已停止，这次选择没有生效。" };
   state.metal = M; state.system = system; state.ran = false; state.maxStep = 2;
   go(2, { speak: false });
   return { ok: true, metal: { key: M.key, label: M.label } };
