@@ -2,7 +2,8 @@
 # 与开发机测试环境一致（Python 3.10 + rdkit 2026.03.6，来自 conda-forge）。
 name: dg_demo
 channels:
-  - conda-forge
+  - https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge
+  - nodefaults
 dependencies:
   - python=3.10
   - rdkit=2026.03.6

@@ -6,3 +6,5 @@ config.json
 .dg_demo_ready
 __pycache__/
 *.pyc
+
+.python-path
