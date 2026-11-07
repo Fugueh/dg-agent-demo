@@ -6,17 +6,17 @@
 
 - **Python 3.9 及以上**（Windows / macOS / Linux 都行）。后端只用标准库，**不装任何包也能跑**。
 - **浏览器**：Chrome 或 Edge 的较新版本。
-- 可选 **RDKit**：装了以后，SMILES 的任何写法都能匹配到预置配体；不装时只认规范 SMILES、编号（`L19`）和名称。
+- 可选 **RDKit**：装了以后，可先规范化 SMILES，再通过 InChIKey 匹配预置配体；不装时只认规范 SMILES、编号（`L19`）和名称。
 - 可选 **DeepSeek API Key**：不填就用预写的离线讲解，流程完整可走。
 
 已测试（Windows 11）：Python 3.10.22 + RDKit 2026.03.6（conda）；Python 3.14 + RDKit 2026.03.6（venv + pip）；Python 3.14 不装 RDKit。三种都能通过 `selftest.py`。
 
-## 1. 最省事：双击「启动演示.bat」（Windows）
+## 1. 最省事：双击「start_demo.bat」（Windows）
 
-拿到的是压缩包时，**先完整解压**，再双击文件夹里的 **`启动演示.bat`**。它会：
+拿到的是压缩包时，**先完整解压**，再双击文件夹里的 **`start_demo.bat`**。它会：
 
 1. 检查 Python 3.9+；
-2. 首次运行时建本地环境 `.venv` 并装可选依赖 RDKit（要联网，约 1–3 分钟；装不上也不影响演示）；
+2. 检测并直接复用已有 `.venv`、conda 或系统解释器；无可用解释器时提供手动路径与下载入口；
 3. 自动选端口（8000 被占用就顺延到 8001–8010），启动 `server.py`；
 4. 自动打开浏览器到 `http://127.0.0.1:<端口>/`。
 
@@ -47,7 +47,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-**C. 什么都不装**：直接用系统里的 Python 3.9+，跳到第 2 步。
+**C. 什么都不装**：直接用系统里的 Python 3.9+，跳到第 3 节。
 
 ## 3. 自检
 
@@ -55,7 +55,7 @@ pip install -r requirements.txt
 python selftest.py
 ```
 
-它会临时起一个服务，检查数据文件、页面、各个接口和离线讲解，最后打印"全部通过"。不会改任何文件。
+它会临时起一个服务，检查数据文件、页面、各个接口和离线讲解，最后打印"全部通过"。若配置了 API Key，还会测试真实模型调用并消耗少量额度；只做本地检查可用 `python selftest.py --config config.example.json`。
 
 ## 4. 启动
 
@@ -75,15 +75,38 @@ python server.py --offline
 
 页面右上角点 **「设置」**：
 
-1. 接口地址：官方 `https://api.deepseek.com`；甲方内网部署时填内网地址（任何 OpenAI 兼容接口都行）。
+1. 接口地址：官方 `https://api.deepseek.com`；甲方内网部署时填内网地址（需兼容 Chat Completions 流式响应；聊天操作还需支持工具调用）。
 2. 模型：如 `deepseek-chat`、`deepseek-flash`。
 3. API Key：填进去，先点「测试连接」，再「保存」。
 
-保存后写进 `demo_app/config.json`，下次启动仍有效。也可以手写这个文件，字段同 `config.example.json`。配好后再跑一次 `python selftest.py`，会多一项"DeepSeek 真实调用"。
+勾选“保存到 config.json”后才会写入 `demo_app/config.json`，否则仅本次运行有效。也可以手写这个文件，字段同 `config.example.json`。配好后再跑一次 `python selftest.py`，会多一项"DeepSeek 真实调用"。
 
 ## 6. 走一遍演示
 
-左侧点示例「L19 四甲基脲」→ 选 Eu³⁺ → 依次点"下一步"到第 7 步。右侧对话框每步自动讲解，也可以随时提问。对话框右上角可以清屏、全屏；拖动对话框左边缘可以改宽度。
+先看 [README 的截图标注图](README.md#网页布局与功能)，认识左侧流程和右侧对话区。
+
+**按钮操作**：第 1 步从下拉菜单选择 L06（也可输入编号、名称或 SMILES），选择 Eu³⁺，依次推进到第 7 步。第 3、5 步显示当前取代反应式，第 6 步查看 ΔG 与排名，第 7 步打印或另存为 PDF。
+
+**在线对话**：可以依次发送：
+
+1. `希望多齿、有硫配位，推荐 3～4 个配体。`
+2. `那就第一个。`
+3. `选 Eu。`
+4. `下一步。`
+
+也可以说“随便选一个配体和一个金属，按顺序跑流程”。执行前会简述计划，每次工具操作后说明结果；调用记录可展开查看参数和回执。最多连续执行四轮工具调用，暂停后说“继续”；第 5 步需等待日志回放完成再推进。
+
+**不使用 API Key 体验工具调用**：
+
+```bash
+python server.py --mock
+```
+
+模拟模式只支持有限固定表达，例如“希望多齿、有硫配位”“那就第一个”“选 Eu”“下一步”，不代表真实模型能力。请直接运行上述命令，`start_demo.bat` / `launcher.py` 也支持 `--mock` 参数。
+
+**模型身份**：说“你是哪个模型”，可查看请求模型名及服务端实际返回名；标题同步显示，鼠标悬停可查看返回的指纹。没有具体版本时不会推测。
+
+对话框支持停止、清屏、全屏；拖动左边缘调整宽度。更新代码后重启服务并刷新页面；旧对话有错误自述或 DSML 标记时先清屏。
 
 ## 附：交给编程智能体执行
 
@@ -104,7 +127,7 @@ python server.py --offline
 | 端口被占用（`Address already in use` / `WinError 10048`） | `python server.py --port 8010` |
 | 状态显示"DeepSeek 未连通" | 在「设置」里点「测试连接」：检查网络、接口地址和 key |
 | 回答在句中被截断，气泡下有提示 | 在 `config.json` 里调大 `max_tokens`（默认 4000） |
-| 换了一种 SMILES 写法就匹配不上 | 没装 RDKit，见第 1 步；或直接输入编号如 `L19` |
+| 换了一种 SMILES 写法就匹配不上 | 没装 RDKit，见第 2 节；或直接输入编号如 `L19` |
 | Windows 终端里中文乱码 | 用 `python -X utf8 server.py` 启动 |
 
 ## 注意
@@ -112,3 +135,17 @@ python server.py --offline
 - 服务没有鉴权，默认只监听本机。**不要**把 `host` 改成 `0.0.0.0` 放到公网。
 - `config.json` 里是明文 key，**不要提交到 git、不要打包发给别人**。
 - 要改什么去哪里：讲解内容在 `prompts/`，DeepSeek 调用在 `server.py` 的 `stream_llm` / `build_messages`，界面在 `web/app.js`。完整说明见 `README.md`。
+
+
+### 依赖下载源
+
+项目依赖统一使用 USTC：pip 使用 `https://mirrors.ustc.edu.cn/pypi/simple`，conda 使用 `https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge` 并禁用默认频道。启动器和 requirements.txt 均已配置，无需修改系统全局源。Python 本体的安装引导仍打开 python.org；这与 pip/conda 包源不同。
+
+
+### 选择自己的 Python（Windows）
+
+双击 `start_demo.bat` 自动探测：已保存的解释器 → 项目 `.venv` → 当前激活的 conda/venv → PATH / py 启动器 → 常见 Miniforge、Miniconda、Anaconda 及其环境 → Python 安装目录。已有解释器直接启动，不强制安装依赖，也不改动该环境。
+
+双击 `choose_python.bat`（或运行 `start_demo.bat --choose-python`）可重新选择：输入列表编号，或粘贴 `python.exe` 完整路径。路径保存到仅本机使用、Git 忽略的 `.python-path`；无效路径或低于 Python 3.9 会要求重新输入。没有 Python 时同样提供路径输入入口，输入 D 打开下载页，安装后重试；Q 退出。
+
+需要规范化 SMILES 匹配时，可自行用选定解释器运行 `"解释器路径" -m pip install -r requirements.txt`（PowerShell 在带引号路径前加 `&`），依赖走 USTC。不装 RDKit 也能按编号、名称或规范字符串演示。`start_demo.bat --mock` 现在可直接启动模拟模式。

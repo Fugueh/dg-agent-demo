@@ -52,9 +52,9 @@ def pip_install(py):
     req = APP / "requirements.txt"
     if not req.exists():
         return True
-    tries = [[py, "-m", "pip", "install", "-r", str(req), "--disable-pip-version-check"],
-             [py, "-m", "pip", "install", "-r", str(req), "--disable-pip-version-check",
-              "-i", "https://pypi.tuna.tsinghua.edu.cn/simple"]]
+    # 项目依赖统一走 USTC，不回退到其他安装源。
+    tries = [[py, "-m", "pip", "install", "-r", str(req), "--disable-pip-version-check",
+              "-i", "https://mirrors.ustc.edu.cn/pypi/simple"]]
     for cmd in tries:
         say("安装依赖（首次启动需要联网，约 1–3 分钟）…")
         try:
@@ -138,6 +138,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--mock", action="store_true")
     ap.add_argument("--no-venv", action="store_true")
     ap.add_argument("--no-browser", action="store_true")
     a, _ = ap.parse_known_args()
@@ -162,6 +163,8 @@ def main():
     cmd = [py, "server.py", "--port", str(port)]
     if a.offline:
         cmd.append("--offline")
+    if a.mock:
+        cmd.append("--mock")
     try:
         return subprocess.call(cmd, cwd=APP)
     except KeyboardInterrupt:
