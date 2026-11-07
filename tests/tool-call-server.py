@@ -70,7 +70,7 @@ class FakeDeepSeek(BaseHTTPRequestHandler):
         else:
             chunks = [{"reasoning_content": "最终回复思考"}, {"content": "找到 L41"}, {"content": "。"}]
         for c in chunks:
-            ev = {"choices": [{"index": 0, "delta": c, "finish_reason": None}]}
+            ev = {"model":"deepseek-returned-test", "system_fingerprint":"fp_test", "choices": [{"index": 0, "delta": c, "finish_reason": None}]}
             self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -104,10 +104,16 @@ def main():
     tools = [{"type": "function", "function": {"name": "search_ligands", "parameters": {"type": "object", "properties": {}}}}]
     proc, url = start_server(["--config", str(cfg)])
     try:
+        initial = json.load(urllib.request.urlopen(url + "/api/status"))
+        assert initial["model"] == "fake" and initial["system_fingerprint"] is None
         # 第 1 轮：用户提问
         history = [{"role": "user", "content": "希望有硫配位", "step": 1}]
         events = sse(url + "/api/chat", {"step": 1, "state": {}, "messages": history, "tools": tools, "tool_choice": "auto"})
         sent = RECEIVED[-1]
+        status = json.load(urllib.request.urlopen(url + "/api/status"))
+        assert status["model"] == "deepseek-returned-test" and status["requested_model"] == "fake"
+        assert status["system_fingerprint"] == "fp_test"
+        assert next(e for e in events if e.get("done"))["runtime"]["model"] == "deepseek-returned-test"
         assert sent["tools"] == tools and sent["tool_choice"] == "auto", "tools 没有转发"
         tc = next(e for e in events if "tool_calls" in e)
         assert tc["tool_calls"] == [{"id": "call_abc", "type": "function",
@@ -122,6 +128,7 @@ def main():
         ]
         events = sse(url + "/api/chat", {"step": 1, "state": {}, "messages": history, "tools": tools})
         sent = RECEIVED[-1]["messages"]
+        assert any("【运行信息】" in m.get("content", "") and "deepseek-returned-test" in m["content"] and "fp_test" in m["content"] for m in sent)
         a, t = sent[-2], sent[-1]
         assert a["role"] == "assistant" and a["tool_calls"] == tc["tool_calls"] and a["reasoning_content"] == tc["reasoning_content"], a
         assert t == {"role": "tool", "tool_call_id": "call_abc", "content": '{"ok": true}'}, t
@@ -154,6 +161,12 @@ def main():
         proc.kill()
 
     import server
+    server.CONFIG.update(model="a", base_url="test", api_key="test")
+    server.LAST_RUNTIME = (server.runtime_key(), {"model":"returned", "system_fingerprint":"fp"})
+    assert server.runtime_info()["model"] == "returned"
+    server.CONFIG["model"] = "b"
+    assert server.runtime_info() == {"requested_model":"b"}
+    print("PASS: 响应身份进入状态接口、done事件及下一轮运行信息；切换配置不泄露旧身份")
     hist = [{"role": "user", "content": str(i)} for i in range(14)]
     hist += [{"role": "assistant", "tool_calls": [{"id": "x"}]}, {"role": "tool", "tool_call_id": "x"},
              {"role": "tool", "tool_call_id": "y"}, {"role": "assistant", "content": "ok"}]

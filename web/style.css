@@ -219,5 +219,6 @@ dialog#settings button { white-space: nowrap; flex: none; }
 }
 
 /* Native math layout keeps reaction equations available offline. */
-.reaction-equation { font-size: clamp(20px, 2.3vw, 32px); margin: 22px 0 28px; padding: 16px 8px; overflow-x: auto; }
+.reaction-equation-frame { width: 100%; min-width: 0; margin: 16px 0 20px; padding: 8px 0; text-align: center; }
+.reaction-equation { display: inline-block; width: max-content; max-width: none; font-size: 24px; margin: 0; padding: 0; }
 .hydrate-formula { font-size: 1.12em; }

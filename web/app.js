@@ -362,6 +362,17 @@ function finishBubble(bubble, text, res) {
 
 async function askLLM({ question = null } = {}) {
   if (chat.busy) return;
+  if (question && /^(?:你是|你用的是|你调用的是|当前是|具体|到底是)?(?:哪个|什么|哪一个)(?:模型|型号|版本)[？?。\s]*$/.test(question.trim())) {
+    // 身份属于运行事实，直接读取状态，避免模型忽略系统信息或沿用旧回答。
+    try {
+      const info = await getJSON("/api/status");
+      const text = info.llm === "mock" ? "当前是本地模拟模型（--mock），未调用 DeepSeek。" : info.llm === "offline" ? "当前为离线讲解，未调用模型。" : identityText(info);
+      addBubble("user", question); addBubble("ai", text);
+      chat.history.push({role:"user",content:question,step:state.step},{role:"assistant",content:text,step:state.step});
+      if (info.llm === "online") updateRuntimeLabel(info);
+      return;
+    } catch { /* 状态读取失败则交给正常对话处理，不编造版本。 */ }
+  }
   if (question && modelAvailable()) return runAgentTurn(question);
   if (question) {
     const reply = await offlineCommand(question);
@@ -439,6 +450,7 @@ function go(step, { speak = true } = {}) {
   const panel = $("#panel");
   panel.replaceChildren();
   RENDER[step](panel);
+  observeReactionEquations(panel);
   panel.scrollTop = 0;
   panel.focus({ preventScroll: true });
   if (speak && step > 1) narrate();
@@ -588,6 +600,25 @@ function show3D(container, xyz, coord) {
   if (!reduceMotion) viewer.spin("y", 0.4);
 }
 
+let reactionResizeObserver;
+function observeReactionEquations(panel) {
+  reactionResizeObserver?.disconnect();
+  const frames = [...panel.querySelectorAll(".reaction-equation-frame")];
+  const fit = () => frames.forEach(frame => {
+    const math = frame.querySelector("math");
+    const available = frame.clientWidth;
+    if (!available) return;
+    // 按公式的实际排版宽度缩放，不依赖整个浏览器的 vw；保留少量边距避免舍入裁切。
+    math.style.fontSize = "24px";
+    const natural = math.getBoundingClientRect().width;
+    if (natural > available - 8) math.style.fontSize = `${24 * Math.max(1, available - 8) / natural}px`;
+  });
+  fit();
+  reactionResizeObserver = new ResizeObserver(fit);
+  frames.forEach(frame => reactionResizeObserver.observe(frame));
+  document.fonts?.ready.then(fit);
+}
+
 function substitutionFormula(M, L, k, hydrateOnly = false) {
   const atom = s => '<mi mathvariant="normal">'+esc(s)+'</mi>';
   const sub = (s,n) => '<msub>'+s+'<mn>'+n+'</mn></msub>';
@@ -600,7 +631,8 @@ function substitutionFormula(M, L, k, hydrateOnly = false) {
   const texSpecies = product => String.raw`\left[\mathrm{`+coreTex+(product?'('+L.id+')':'')+(M.n_hydrate-(product?k:0)>0?'(H_2O)_{'+(M.n_hydrate-(product?k:0))+'}':'')+String.raw`}\right]^{`+charge+'}';
   const tex = texSpecies(false)+(hydrateOnly?'':' + '+String.raw`\mathrm{`+L.id+String.raw`} \longrightarrow `+texSpecies(true)+' + '+k+String.raw`\,\mathrm{H_2O}`);
   const body = species(false)+(hydrateOnly?'':'<mo>+</mo>'+atom(L.id)+'<mo>⟶</mo>'+species(true)+'<mo>+</mo><mn>'+k+'</mn>'+water);
-  return '<math xmlns="http://www.w3.org/1998/Math/MathML" display="'+(hydrateOnly?'inline':'block')+'" class="'+(hydrateOnly?'hydrate-formula':'reaction-equation')+'"><semantics><mrow>'+body+'</mrow><annotation encoding="application/x-tex">'+esc(tex)+'</annotation></semantics></math>';
+  const math = '<math xmlns="http://www.w3.org/1998/Math/MathML" display="'+(hydrateOnly?'inline':'block')+'" class="'+(hydrateOnly?'hydrate-formula':'reaction-equation')+'"><semantics><mrow>'+body+'</mrow><annotation encoding="application/x-tex">'+esc(tex)+'</annotation></semantics></math>';
+  return hydrateOnly ? math : '<div class="reaction-equation-frame">' + math + '</div>';
 }
 RENDER[3] = (panel) => {
   const S = state.system, L = state.ligand, M = state.metal;
@@ -900,17 +932,36 @@ function applyTheme(t) {
   if (state.step === 1 && state.ligand) draw2D($("#smi-canvas"), state.ligand.smiles, () => {});
 }
 
+function runtimeModelLabel(info) {
+  return [...new Set([info.requested_model, info.model].filter(Boolean))].join(" / ") || "型号未提供";
+}
+
+function identityText(info) {
+  let text = `当前调用的模型是 **${runtimeModelLabel(info)}**。`;
+  if (!info.model || info.model === info.requested_model) text += "服务端尚未提供不同于请求名的具体版本名称。";
+  if (info.system_fingerprint) text += `\n\n服务端版本指纹：${info.system_fingerprint}`;
+  return text;
+}
+
+function updateRuntimeLabel(info) {
+  const label = runtimeModelLabel(info);
+  $("#chat-model").textContent = label;
+  $("#chat-model").title = info.system_fingerprint ? `服务端版本指纹：${info.system_fingerprint}` : "服务端未提供版本指纹";
+  $("#llm-status").textContent = `讲解：DeepSeek（${label}）`;
+}
+
 async function refreshStatus() {
   const pill = $("#llm-status");
   pill.textContent = "讲解：检测中";
   pill.className = "pill";
   try {
     const st = await getJSON("/api/status");
+    $("#chat-model").title = st.system_fingerprint ? `服务端版本指纹：${st.system_fingerprint}` : "服务端未提供版本指纹";
     chat.llm = st.llm;                                  // 决定用户提问走工具调用还是离线兜底（modelAvailable）
     pill.textContent = { online: `讲解：DeepSeek（${st.model}）`, mock: "讲解：模拟模型（演示 tool call）",
       unreachable: "讲解：DeepSeek 未连通，使用离线讲解" }[st.llm] || "讲解：离线模式";
     pill.className = "pill " + (st.llm === "online" || st.llm === "mock" ? "on" : "off");
-    $("#chat-model").textContent = st.llm === "online" ? st.model : st.llm === "mock" ? "模拟模型（--mock）" : "离线讲解（未连接 DeepSeek）";
+    $("#chat-model").textContent = st.llm === "online" ? runtimeModelLabel(st) : st.llm === "mock" ? "模拟模型（--mock）" : "离线讲解（未连接 DeepSeek）";
     return st.llm;
   } catch { chat.llm = "error"; pill.textContent = "讲解：后端未连接"; return "error"; }
 }

@@ -37,6 +37,7 @@ async function runAgentTurn(question) {
   chat.history.push({ role: "user", content: question, step: state.step });
   addBubble("user", question);
   let uiChanged = false;
+  let planShown = false;
 
   for (let round = 0; ; round++) {
     if (round >= MAX_TOOL_ROUNDS) {
@@ -81,6 +82,15 @@ async function runAgentTurn(question) {
       break;
     }
 
+    // 模型可能只返回工具请求；执行前仍给用户一句计划，不把计划当执行结果。
+    if (!planShown) {
+      if (!res.text.trim()) {
+        const full = /全程|全部|完整流程|跑完/.test(question);
+        addBubble("ai", full ? "我会选好配体和金属离子，再按顺序推进建模、计算和结果查看。" : toolPlan(calls));
+      }
+      planShown = true;
+    }
+
     // ② 模型请求调用工具：把这条 assistant 消息原样存进历史。
     //    ⚠️ 坑：tool_calls 必须保留；下一轮的 tool 消息靠 tool_call_id 找到它，找不到 API 会报 400。
     //    ⚠️ 坑：DeepSeek 思考模式还要求原样回传 reasoning_content（后端会转发）。
@@ -98,6 +108,7 @@ async function runAgentTurn(question) {
       if (gen !== chat.gen) return;        // 执行期间（如加载体系数据时）用户清屏了
       if (result.ok && !result.unchanged && UI_CHANGING_TOOLS.has(call.function?.name)) uiChanged = true;
       showToolCall(call, result);
+      addBubble("ai", toolOutcome(call, result));
 
       // ④ 结果交回：role 必须是 "tool"，tool_call_id 必须和请求单的 id 一致。
       //    一张请求单里有几个 tool_call，就要有几条 tool 消息。
@@ -109,7 +120,7 @@ async function runAgentTurn(question) {
 
   endTurn();
   // 界面因工具调用而变化：和点按钮一样，触发该步骤的自动讲解（已讲过的步骤不重复）
-  if (uiChanged) narrate();
+  // 工具操作已有逐条结果说明，不再追加长篇自动讲解。
 }
 
 /** 在对话框里显示一条工具调用记录（默认折叠；展开可看到请求单和执行结果，便于学习和排查） */
@@ -130,4 +141,21 @@ function showToolCall(call, result) {
   const log = $("#chat-log"), near = nearBottom(log);
   log.append(node);
   follow(log, near);
+}
+
+
+function toolPlan(calls) {
+  const actions = {search_ligands:"按你的条件查找配体", select_ligand:"选择配体", select_metal:"选择金属离子", advance_step:"检查条件并推进下一步"};
+  return "我会" + [...new Set(calls.map(c => actions[c.function?.name] || "检查并执行这项操作"))].join("，再") + "。";
+}
+
+function toolOutcome(call, result) {
+  if (!result.ok) return "这次操作未完成：" + (result.error || "执行失败，请重试。");
+  switch (call.function?.name) {
+    case "select_ligand": return `已选择配体 ${result.ligand?.id || result.state?.ligand || ""}${result.ligand?.name ? "（" + result.ligand.name + "）" : ""}，左侧已同步。`;
+    case "select_metal": return result.unchanged ? `当前已选 ${result.metal?.label || result.metal?.key}，保持原选择。` : `已选择金属离子 ${result.metal?.label || result.metal?.key}，并载入对应体系。`;
+    case "advance_step": return `已进入第 ${result.to} 步：${result.step_name}。`;
+    case "search_ligands": return result.candidates?.length ? `已找到 ${result.total_matched} 个符合条件的配体，本次列出 ${result.candidates.map(c=>c.id).join("、")}。` : "已完成配体筛选，没有找到符合条件的候选。";
+    default: return "这项操作已完成。";
+  }
 }

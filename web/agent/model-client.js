@@ -57,6 +57,7 @@ async function requestModel({ messages, tools = null, toolChoice = "auto", signa
         const ev = JSON.parse(line.slice(5));
         if (ev.delta) { res.text += ev.delta; onDelta?.(res.text); }
         if (ev.tool_calls) { res.toolCalls = ev.tool_calls; res.reasoning = ev.reasoning_content || null; }
+        if (ev.done && ev.runtime && ev.source !== "mock") updateRuntimeLabel(ev.runtime);
         if (ev.done) Object.assign(res, { reasoning: ev.reasoning_content ?? res.reasoning, source: ev.source, error: ev.error, truncated: !!ev.truncated, mode: ev.mode || "" });
       }
     }

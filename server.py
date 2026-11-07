@@ -230,6 +230,20 @@ TOOL_GUIDE = ("【本轮可调用工具】如果用户这句话是在要求推�
               "工具成功后用一句话确认即可。")
 
 
+# 最近一次响应仅对同一服务、模型及凭据生效；不把配置密钥暴露给前端。
+LAST_RUNTIME = None
+
+def runtime_key():
+    return (CONFIG.get("base_url"), CONFIG.get("model"), CONFIG.get("api_key"), bool(CONFIG.get("mock")), bool(CONFIG.get("offline_only")))
+
+def runtime_info():
+    info = {"requested_model": CONFIG.get("model")}
+    cached = LAST_RUNTIME
+    if cached and cached[0] == runtime_key():
+        info.update(cached[1])
+    return info
+
+
 def build_messages(step, state, history, mode, with_tools=False):
     system = read_prompt("system.md") + "\n\n" + step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
     if with_tools:
@@ -238,6 +252,7 @@ def build_messages(step, state, history, mode, with_tools=False):
     catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in LIGANDS]
     system += "\n配体目录（识别编号与名称用；推荐请调用 search_ligands）：\n" + json.dumps(catalog, ensure_ascii=False)
     facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
+    facts += "\n\n【运行信息】\n" + json.dumps(runtime_info(), ensure_ascii=False)
     msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
     for m in trim_history(history):
         api_m = to_api_message(m)
@@ -271,6 +286,9 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {CONFIG['api_key']}"})
 
+    request_key = runtime_key()
+    response_runtime = {}
+    global LAST_RUNTIME
     calls = {}            # index -> 正在拼接的 tool_call
     reasoning = []
     text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
@@ -282,7 +300,13 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
             data = line[5:].strip()
             if data == "[DONE]":
                 break
-            for ch in json.loads(data).get("choices") or []:
+            event = json.loads(data)
+            for field in ("model", "system_fingerprint"):
+                if event.get(field) is not None:
+                    response_runtime[field] = event[field]
+            # 每次响应从空值开始，避免把上一响应的指纹误配到本次模型。
+            LAST_RUNTIME = (request_key, dict(response_runtime))
+            for ch in event.get("choices") or []:
                 meta["finish_reason"] = ch.get("finish_reason") or meta.get("finish_reason")
                 delta = ch.get("delta") or {}
                 if delta.get("reasoning_content"):
@@ -362,7 +386,7 @@ class Handler(SimpleHTTPRequestHandler):
                 llm = "mock"
             else:
                 llm = "offline" if is_offline() else ("online" if llm_reachable() else "unreachable")
-            return self.send_json(dict(llm=llm, model=CONFIG["model"], rdkit=Chem is not None))
+            return self.send_json(dict(llm=llm, model=runtime_info().get("model", CONFIG["model"]), requested_model=CONFIG["model"], system_fingerprint=runtime_info().get("system_fingerprint"), rdkit=Chem is not None))
         if self.path == "/api/config":
             return self.send_json(dict(public_config(), editable=self.from_localhost()))
         return super().do_GET()
@@ -430,7 +454,7 @@ class Handler(SimpleHTTPRequestHandler):
                     # ② 模型请求调用工具：已在 stream_llm 里拼完整，这里一次性发给前端去执行
                     self.sse(dict(tool_calls=meta["tool_calls"],
                                   reasoning_content=meta.get("reasoning_content") or None))
-                return self.sse(dict(done=True, source=source, mode=mode,
+                return self.sse(dict(done=True, source=source, mode=mode, runtime=runtime_info(),
                                      reasoning_content=meta.get("reasoning_content"),
                                      truncated=meta.get("finish_reason") == "length"))
             except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
