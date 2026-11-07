@@ -57,7 +57,7 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 2. **`web/agent/tool-schemas.js`**：模型看到的全部内容。重点看每个 `description` 怎么写“什么时候该用、什么时候不该用”。
 3. **`web/agent/tool-executor.js`**：模型的请求在这里被检查。理解为什么失败也要返回结构化结果。
 4. **`web/app.js` 的“业务动作层”**（搜 `业务动作层`）：`selectLigand / selectMetal / advanceStep / searchLigands`。按钮、下拉菜单和聊天都调用它们。
-5. **`server.py` 的 `stream_llm()`、`to_api_message()`、`trim_history()`**：和 DeepSeek 打交道的细节，几个坑都在这里。
+5. **`server.py` 的 `stream_llm()`、`to_api_message()`、`trim_history()`，以及 `tool_markup.py`**：和 DeepSeek 打交道的细节，几个坑都在这里。
 6. **`mock_llm.py`**：用规则冒充模型。对照它，能看清真模型在“决定调哪个工具”这一步做的事。
 
 ## 一次真实对话里，messages 是怎么变长的
@@ -132,6 +132,7 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 | 思考模式（如 `deepseek-flash`）要求带 `tool_calls` 的消息回传 `reasoning_content` | API 返回 400 | `model-client.js` 收下 → `agent-loop.js` 存进历史 → `server.py` 转发 |
 | 截断历史时把 tool 消息和它的请求单切开 | API 返回 400 | `server.py` `trim_history()` |
 | 工具循环第 2 轮的最后一条消息是 `tool`，不是 `user` | 被误判成“自动讲解”，模型开始讲解步骤 | `server.py` `answer_mode()` |
+| DeepSeek V4（含 `deepseek-flash`）偶尔把工具调用写成正文里的 `<｜DSML｜tool_calls>…` 标记，而不放进 `tool_calls` 字段 | 用户看到一堆乱码，工具没执行，界面不动 | `tool_markup.py`：流式时扣住标记，闭合后逐个检查；完整的转换成 tool_calls（与原生调用去重）且不显示，残缺的拒绝执行并原样显示；标记前后的正文照常显示 |
 | 模型把可选参数填成 `null` | 类型校验误报 | `tool-executor.js` `validateArgs()`：当作没填 |
 
 ## 想加一个新工具，要改哪几处
@@ -151,4 +152,5 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 ```bash
 node tests/chat-selection.cjs        # 业务动作、离线指令、工具执行器的校验、竞态
 python tests/tool-call-server.py     # 后端：用一个假 DeepSeek 检查分片拼接、字段回传、历史截断、--mock
+python tests/tool-markup.py          # 正文里的工具调用标记：在所有切分位置上检查截获、拒绝、去重
 ```

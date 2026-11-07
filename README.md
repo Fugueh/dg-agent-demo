@@ -45,6 +45,7 @@ demo_app/
 ├── launcher.py          上面那个 bat 的实际逻辑（跨平台，也可手动 python launcher.py）
 ├── server.py            静态文件 + /api/match + /api/chat（流式转发）+ /api/status + /api/config（页面设置）
 ├── mock_llm.py          模拟模型（--mock）：用规则冒充 DeepSeek，输入输出格式与真模型相同
+├── tool_markup.py       兜底：DeepSeek 把工具调用写进正文（<｜DSML｜…> 标记）时，截下并转换成 tool_calls
 ├── build_data.py        rough_ligands 的 CSV/.out/xyz → web/data/*.json（需 RDKit）
 ├── config.example.json
 ├── selftest.py          环境自检：临时起服务，检查数据、页面、接口，配了 key 时测一次 DeepSeek
@@ -56,7 +57,7 @@ demo_app/
 │   ├── step1..7.md      每步讲解要点
 │   └── fallback_*.md    离线兜底文本，{{ligand.id}} 等占位符由前端状态填入
 ├── docs/HOW_TOOL_CALL_WORKS.md  tool call 原理、真实消息示例、阅读顺序、加新工具的步骤
-├── tests/               node tests/chat-selection.cjs；python tests/tool-call-server.py
+├── tests/               node tests/chat-selection.cjs；python tests/tool-call-server.py；python tests/tool-markup.py
 └── web/
     ├── index.html  app.js  style.css
     ├── agent/           tool call：agent-loop.js（核心循环）、tool-schemas.js（工具说明书）、

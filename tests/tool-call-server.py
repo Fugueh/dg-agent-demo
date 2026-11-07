@@ -9,6 +9,8 @@
   4. 最后一条是 tool 消息时，不会被误判成“自动讲解”
   5. 历史截断不会把 tool 消息和它的请求单切开
   6. --mock 模拟模型走完整流程
+  7. 模型把工具调用写进正文（DeepSeek V4 的 DSML 标记）时，能截下并转换；与原生调用重复时去重
+     （标记本身的各种边界情况见 tests/tool-markup.py）
 """
 import json, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,7 +41,22 @@ class FakeDeepSeek(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         last = body["messages"][-1]
-        if last["role"] == "user":
+        if last["role"] == "user" and "随便" in last["content"]:
+            # 模拟 DeepSeek V4 的毛病：工具调用被写进正文（DSML 标记），而且被切成碎片
+            text = ("好的。<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"search_ligands\">\n</｜DSML｜invoke>\n"
+                    "<｜DSML｜invoke name=\"select_ligand\">\n<｜DSML｜parameter name=\"ligand_id\" string=\"true\">L06"
+                    "</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search_ligands\">\n"
+                    "<｜DSML｜parameter name=\"min_denticity\" string=\"false\">2</｜DSML｜parameter>\n"
+                    "</｜DSML｜invoke>\n</｜DSML｜tool_calls>")
+            chunks = [{"content": text[i:i + 5]} for i in range(0, len(text), 5)]
+        elif last["role"] == "user" and "重复" in last["content"]:
+            # 同一个 advance_step 既在 tool_calls 字段里，又写进了正文
+            chunks = [{"tool_calls": [{"index": 0, "id": "call_n", "type": "function",
+                                       "function": {"name": "advance_step", "arguments": "{}"}}]},
+                      {"content": '<｜DSML｜invoke name="advance_step"/>'}]
+        elif last["role"] == "user" and "小于" in last["content"]:
+            chunks = [{"content": "ΔG <"}, {"content": " 0 表示取代反应自发。"}]
+        elif last["role"] == "user":
             # 模拟真实 DeepSeek：思考内容 + 被拆成多片的 tool_call
             chunks = [
                 {"reasoning_content": "用户要硫配位，"},
@@ -111,6 +128,23 @@ def main():
         assert "".join(e.get("delta", "") for e in events) == "找到 L41。"
         assert next(e for e in events if e.get("done"))["mode"] == "explain"
         print("PASS: 第 2 轮原样回传 tool_calls / reasoning_content / tool_call_id，模式判断正确")
+
+        # 模型把工具调用写进正文（DSML）：要截下来、转换成 tool_calls，用户看不到标记
+        events = sse(url + "/api/chat", {"step": 1, "state": {}, "messages": [{"role": "user", "content": "你随便选一个配体"}], "tools": tools})
+        shown = "".join(e.get("delta", "") for e in events)
+        assert shown == "好的。", repr(shown)
+        calls = next(e for e in events if "tool_calls" in e)["tool_calls"]
+        assert [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in calls] == [
+            ("search_ligands", {}), ("select_ligand", {"ligand_id": "L06"}), ("search_ligands", {"min_denticity": 2})], calls
+        events = sse(url + "/api/chat", {"step": 1, "state": {}, "messages": [{"role": "user", "content": "小于零什么意思"}], "tools": tools})
+        assert "".join(e.get("delta", "") for e in events) == "ΔG < 0 表示取代反应自发。"
+        assert not any("tool_calls" in e for e in events)
+        print("PASS: 正文里的 DSML 工具调用被截下并转换；正常文字里的“<”不受影响")
+        events = sse(url + "/api/chat", {"step": 1, "state": {}, "messages": [{"role": "user", "content": "重复一下"}], "tools": tools})
+        calls = next(e for e in events if "tool_calls" in e)["tool_calls"]
+        assert [c["id"] for c in calls] == ["call_n"], calls
+        assert "".join(e.get("delta", "") for e in events) == ""
+        print("PASS: 原生 tool_calls 与正文标记重复时只执行一次")
     finally:
         proc.kill()
 

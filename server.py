@@ -26,6 +26,7 @@ api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演�
 import argparse, json, re, socket, sys, urllib.error, urllib.request
 
 import mock_llm
+import tool_markup
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -272,6 +273,7 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
 
     calls = {}            # index -> 正在拼接的 tool_call
     reasoning = []
+    text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
     with urllib.request.urlopen(req, timeout=CONFIG.get("timeout_s", 60)) as resp:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -286,7 +288,7 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
                 if delta.get("reasoning_content"):
                     reasoning.append(delta["reasoning_content"])
                 if delta.get("content"):
-                    yield delta["content"]
+                    yield from text_filter.feed(delta["content"])
                 # ② 模型的“请求单”
                 # ⚠️ 坑：流式模式下，一个 tool_call 会被拆成很多片到达：
                 #   第一片带 id 和 function.name，后面每片只带 arguments 的一小段字符串。
@@ -301,7 +303,15 @@ def stream_llm(messages, meta, tools=None, tool_choice=None):
                         slot["function"]["name"] = fn["name"]
                     if fn.get("arguments"):
                         slot["function"]["arguments"] += fn["arguments"]
+    yield from text_filter.finish()
     meta["tool_calls"] = [calls[i] for i in sorted(calls)]
+    if text_filter.calls:
+        # ⚠️ 坑：DeepSeek V4 偶尔把工具调用写成正文里的 <｜DSML｜…> 标记，而不是 tool_calls 字段。
+        # 这里把成功解析的调用补进 tool_calls（与原生调用去重），前端照常执行。
+        meta["tool_calls"], added, dropped = tool_markup.merge_tool_calls(meta["tool_calls"], text_filter.calls)
+        sys.stderr.write(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个\n")
+    if text_filter.rejected:
+        sys.stderr.write(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示\n")
     meta["reasoning_content"] = "".join(reasoning)
 
 
@@ -409,6 +419,8 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             llm, source = None, None                          # 离线；或模拟模式下的自动讲解 → 用预写文本
         if llm:
+            if tools:
+                sys.stderr.write(f"→ {source}：{len(history)} 条消息，{len(tools)} 个工具，tool_choice={tool_choice}\n")
             try:
                 meta = {}
                 for delta in llm(build_messages(step, state, history, mode, bool(tools)), meta, tools, tool_choice):
