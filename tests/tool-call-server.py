@@ -171,8 +171,8 @@ def main():
     hist = [{"role": "user", "content": str(i)} for i in range(14)]
     hist += [{"role": "assistant", "tool_calls": [{"id": "x"}]}, {"role": "tool", "tool_call_id": "x"},
              {"role": "tool", "tool_call_id": "y"}, {"role": "assistant", "content": "ok"}]
-    server.history_limit = 3
-    trimmed = server.trim_history(hist)
+    from ligand_demo.prompts import trim_history
+    trimmed = trim_history(hist, limit=3)
     assert trimmed[0]["role"] == "assistant" and trimmed[0].get("tool_calls"), trimmed[0]
     print("PASS: 历史截断不会把 tool 消息和它的请求单切开")
 
