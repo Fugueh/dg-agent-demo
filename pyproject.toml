@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ligand-demo"
+version = "0.1.0"
+description = "配体工作流与 tool call 演示"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy"]
+rdkit = ["rdkit==2026.3.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

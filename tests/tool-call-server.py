@@ -160,17 +160,18 @@ def main():
     finally:
         proc.kill()
 
-    import server
-    server.CONFIG.update(model="a", base_url="test", api_key="test")
-    server.LAST_RUNTIME = (server.runtime_key(), {"model":"returned", "system_fingerprint":"fp"})
+    from dataclasses import replace
+    from server import Application, Settings
+    server = Application(Settings(model="a", base_url="http://test", api_key="test"))
+    server.last_runtime = (server.runtime_key(), {"model":"returned", "system_fingerprint":"fp"})
     assert server.runtime_info()["model"] == "returned"
-    server.CONFIG["model"] = "b"
+    server.settings = replace(server.settings, model="b")
     assert server.runtime_info() == {"requested_model":"b"}
     print("PASS: 响应身份进入状态接口、done事件及下一轮运行信息；切换配置不泄露旧身份")
     hist = [{"role": "user", "content": str(i)} for i in range(14)]
     hist += [{"role": "assistant", "tool_calls": [{"id": "x"}]}, {"role": "tool", "tool_call_id": "x"},
              {"role": "tool", "tool_call_id": "y"}, {"role": "assistant", "content": "ok"}]
-    server.HISTORY_LIMIT = 3
+    server.history_limit = 3
     trimmed = server.trim_history(hist)
     assert trimmed[0]["role"] == "assistant" and trimmed[0].get("tool_calls"), trimmed[0]
     print("PASS: 历史截断不会把 tool 消息和它的请求单切开")

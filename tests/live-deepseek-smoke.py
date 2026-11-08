@@ -7,8 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 def main():
-    server.CONFIG.update(server.load_config(str(server.HERE / 'config.json'), False))
-    if not server.CONFIG.get('api_key'):
+    from server import Application, load_settings, HERE
+    server = Application(load_settings(HERE / "config.json"))
+    if not server.settings.api_key:
         raise SystemExit('请先在 config.json 配置 API key')
     tools = [{'type':'function','function':{'name':name,'description':desc,'parameters':params}} for name,desc,params in [
         ('search_ligands','按实际配位元素和齿数推荐配体',{'type':'object','properties':{'donor_elements':{'type':'array','items':{'type':'string'}},'min_denticity':{'type':'integer'}}}),

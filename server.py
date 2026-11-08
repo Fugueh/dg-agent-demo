@@ -32,8 +32,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WEB = HERE / "web"
-PROMPTS = HERE / "prompts"
+sys.path.insert(0, str(HERE / "src"))
+from ligand_demo.config import Settings, load_settings, public_config, update_settings, save_settings
+from ligand_demo.catalog import Catalog
+from threading import RLock
 
 try:                                          # 有 RDKit（如 chem_env）就做真正的规范化比较
     from rdkit import Chem, RDLogger
@@ -41,96 +43,9 @@ try:                                          # 有 RDKit（如 chem_env）就�
 except ImportError:
     Chem = None
 
-CONFIG = {}
-LIGANDS = []
-
-
-CONFIG_PATH = None                             # 页面上保存设置时写回这个文件
-EDITABLE = ("base_url", "model", "api_key", "offline_only")
-
-
-def load_config(path, offline):
-    cfg = json.loads((HERE / "config.example.json").read_text(encoding="utf-8"))
-    cfg.pop("_comment", None)
-    if path and Path(path).exists():
-        cfg.update(json.loads(Path(path).read_text(encoding="utf-8")))
-    cfg["offline_only"] = bool(offline or cfg.get("offline_only"))
-    return cfg
-
-
-def is_offline():
-    if CONFIG.get("mock"):                    # 模拟模型不需要密钥
-        return False
-    return bool(CONFIG.get("offline_only") or not CONFIG.get("api_key"))
-
-
-def mask(key):
-    return "" if not key else (key[:3] + "…" + key[-4:] if len(key) > 10 else "已设置")
-
-
-def public_config():
-    """给前端看的配置：密钥只给掩码。"""
-    return dict(base_url=CONFIG["base_url"], model=CONFIG["model"], offline_only=bool(CONFIG.get("offline_only")),
-                has_key=bool(CONFIG.get("api_key")), key_masked=mask(CONFIG.get("api_key")),
-                config_file=str(CONFIG_PATH) if CONFIG_PATH else None)
-
-
-def update_config(body, persist):
-    """页面提交的设置：api_key 为 None/缺省表示不改，空串表示清除。"""
-    for k in ("base_url", "model"):
-        v = str(body.get(k) or "").strip()
-        if v:
-            if k == "base_url" and not re.match(r"^https?://", v):
-                raise ValueError("接口地址需以 http:// 或 https:// 开头")
-            CONFIG[k] = v
-    if "api_key" in body and body["api_key"] is not None:
-        CONFIG["api_key"] = str(body["api_key"]).strip()
-    if "offline_only" in body:
-        CONFIG["offline_only"] = bool(body["offline_only"])
-    if persist and CONFIG_PATH:
-        saved = {}
-        if CONFIG_PATH.exists():
-            saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        saved.update({k: CONFIG[k] for k in EDITABLE})
-        CONFIG_PATH.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
-
 
 def norm_text(s):
     return re.sub(r"[\s\-_,()（）]", "", s).lower()
-
-
-def match_ligand(query):
-    q = (query or "").strip()
-    if not q:
-        return dict(matched=False, reason="empty")
-    m = re.fullmatch(r"[Ll]\s*0*(\d{1,2})", q)              # L19 / l 19 / L019
-    if m:
-        lid = f"L{int(m.group(1)):02d}"
-        hit = next((l for l in LIGANDS if l["id"] == lid), None)
-        if hit:
-            return dict(matched=True, ligand_id=lid, how="编号")
-    hit = next((l for l in LIGANDS if norm_text(l["name"]) == norm_text(q)), None)
-    if hit:
-        return dict(matched=True, ligand_id=hit["id"], how="名称")
-    if Chem is not None:
-        mol = Chem.MolFromSmiles(q)
-        if mol is None:
-            return dict(matched=False, reason="invalid_smiles")
-        for a in mol.GetAtoms():
-            a.SetAtomMapNum(0)
-        key = Chem.MolToInchiKey(mol)
-        hit = next((l for l in LIGANDS if l["inchikey"] == key), None)
-        if hit:
-            return dict(matched=True, ligand_id=hit["id"], how="InChIKey（RDKit 规范化）")
-        return dict(matched=False, reason="not_precomputed", canonical=Chem.MolToSmiles(mol), inchikey=key)
-    plain = re.sub(r":\d+\]", "]", q)
-    hit = next((l for l in LIGANDS if plain in (l["smiles"], l["smiles_source"])), None)
-    if hit:
-        return dict(matched=True, ligand_id=hit["id"], how="规范 SMILES 字符串")
-    return dict(matched=False, reason="not_precomputed")
-def read_prompt(name):
-    p = PROMPTS / name
-    return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
 def fill(template, values):
@@ -174,28 +89,7 @@ def answer_mode(history):
     return "operate" if OP_WORDS.search(str(last_user.get("content") or "")) else "explain"
 
 
-def step_prompt(step, mode):
-    """自动讲解保留“引导”行；用户提问时删掉，避免模型顺手催下一步。"""
-    text = read_prompt(f"step{step}.md")
-    if mode != "narrate":
-        text = re.sub(r"(?m)^\s*[-*]?\s*（仅自动讲解时）引导[:：].*$", "", text)
-    return text
-
-
 HISTORY_LIMIT = 16          # 只带最近若干条消息，控制长度
-
-
-def trim_history(history):
-    """取最近 HISTORY_LIMIT 条消息，但不能把一组工具调用切成两半。
-
-    ⚠️ 坑：每条 role="tool" 消息都必须紧跟在发出这个 tool_call 的 assistant 消息后面。
-    如果截断点正好落在 tool 消息上，DeepSeek 会因为“找不到对应的 tool_call”而返回 400。
-    所以截断点往前挪，直到不是 tool 消息为止。
-    """
-    start = max(0, len(history) - HISTORY_LIMIT)
-    while start > 0 and history[start].get("role") == "tool":
-        start -= 1
-    return history[start:]
 
 
 def to_api_message(m):
@@ -231,129 +125,209 @@ TOOL_GUIDE = ("【本轮可调用工具】如果用户这句话是在要求推�
 
 
 # 最近一次响应仅对同一服务、模型及凭据生效；不把配置密钥暴露给前端。
-LAST_RUNTIME = None
-
-def runtime_key():
-    return (CONFIG.get("base_url"), CONFIG.get("model"), CONFIG.get("api_key"), bool(CONFIG.get("mock")), bool(CONFIG.get("offline_only")))
-
-def runtime_info():
-    info = {"requested_model": CONFIG.get("model")}
-    cached = LAST_RUNTIME
-    if cached and cached[0] == runtime_key():
-        info.update(cached[1])
-    return info
 
 
-def build_messages(step, state, history, mode, with_tools=False):
-    system = read_prompt("system.md") + "\n\n" + step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
-    if with_tools:
-        system += "\n\n" + TOOL_GUIDE
-    # 配体目录：供模型识别编号和名称。推荐时由 search_ligands 工具在程序里按字段筛选，更可靠。
-    catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in LIGANDS]
-    system += "\n配体目录（识别编号与名称用；推荐请调用 search_ligands）：\n" + json.dumps(catalog, ensure_ascii=False)
-    facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
-    facts += "\n\n【运行信息】\n" + json.dumps(runtime_info(), ensure_ascii=False)
-    msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
-    for m in trim_history(history):
-        api_m = to_api_message(m)
-        # 普通的空消息丢掉；但带 tool_calls 的 assistant 消息 content 本来就可能为空，不能丢
-        if api_m and (api_m.get("content") or api_m.get("tool_calls") or api_m["role"] == "tool"):
-            msgs.append(api_m)
-    if mode == "narrate":
-        msgs.append({"role": "user", "content": f"请讲解第 {step} 步，并引导进入下一步。"})
-    return msgs
+class Application:
+    """阶段 1 的服务依赖容器；业务方法将在阶段 2 逐个迁移到目标模块。"""
+
+    def __init__(self, settings, catalog=None, config_path=None):
+        self.settings = settings
+        self.catalog = catalog if catalog is not None else Catalog(settings.data_dir)
+        self.config_path = config_path
+        self.last_runtime = None
+        self.history_limit = HISTORY_LIMIT
+
+    def is_offline(self):
+        return self.settings.is_offline()
 
 
-def stream_llm(messages, meta, tools=None, tool_choice=None):
-    """调用 {base_url}/chat/completions（stream=true），逐段产出正文。出错时抛异常。
-
-    推理型模型（如 deepseek-flash / deepseek-reasoner）的思考过程走 reasoning_content，
-    不显示，但同样占 max_tokens；max_tokens 设小了正文会在句中被截断（finish_reason = length）。
-
-    结束后写入 meta：
-      finish_reason      结束原因（"stop" / "length" / "tool_calls"）
-      tool_calls         模型请求调用的工具（已拼接完整）；没有则为 []
-      reasoning_content  思考内容；有 tool_calls 时前端要原样存下，下一轮回传
-    """
-    url = CONFIG["base_url"].rstrip("/") + "/chat/completions"
-    payload = dict(model=CONFIG["model"], messages=messages, stream=True,
-                   temperature=CONFIG.get("temperature", 0.3),
-                   max_tokens=CONFIG.get("max_tokens", 4000))
-    if tools:
-        payload["tools"] = tools                          # ① 把工具说明书一起发给模型
-        if tool_choice:
-            payload["tool_choice"] = tool_choice           # "auto"：模型自己决定；"none"：本轮禁止调工具
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
-        "Content-Type": "application/json", "Authorization": f"Bearer {CONFIG['api_key']}"})
-
-    request_key = runtime_key()
-    response_runtime = {}
-    global LAST_RUNTIME
-    calls = {}            # index -> 正在拼接的 tool_call
-    reasoning = []
-    text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
-    with urllib.request.urlopen(req, timeout=CONFIG.get("timeout_s", 60)) as resp:
-        for raw in resp:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            event = json.loads(data)
-            for field in ("model", "system_fingerprint"):
-                if event.get(field) is not None:
-                    response_runtime[field] = event[field]
-            # 每次响应从空值开始，避免把上一响应的指纹误配到本次模型。
-            LAST_RUNTIME = (request_key, dict(response_runtime))
-            for ch in event.get("choices") or []:
-                meta["finish_reason"] = ch.get("finish_reason") or meta.get("finish_reason")
-                delta = ch.get("delta") or {}
-                if delta.get("reasoning_content"):
-                    reasoning.append(delta["reasoning_content"])
-                if delta.get("content"):
-                    yield from text_filter.feed(delta["content"])
-                # ② 模型的“请求单”
-                # ⚠️ 坑：流式模式下，一个 tool_call 会被拆成很多片到达：
-                #   第一片带 id 和 function.name，后面每片只带 arguments 的一小段字符串。
-                #   要按 index 归到同一个 tool_call 里，把 arguments 逐段拼起来，流结束后才是完整 JSON。
-                for tc in delta.get("tool_calls") or []:
-                    slot = calls.setdefault(tc.get("index", 0), {
-                        "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                    if tc.get("id"):
-                        slot["id"] = tc["id"]
-                    fn = tc.get("function") or {}
-                    if fn.get("name") and not slot["function"]["name"]:
-                        slot["function"]["name"] = fn["name"]
-                    if fn.get("arguments"):
-                        slot["function"]["arguments"] += fn["arguments"]
-    yield from text_filter.finish()
-    meta["tool_calls"] = [calls[i] for i in sorted(calls)]
-    if text_filter.calls:
-        # ⚠️ 坑：DeepSeek V4 偶尔把工具调用写成正文里的 <｜DSML｜…> 标记，而不是 tool_calls 字段。
-        # 这里把成功解析的调用补进 tool_calls（与原生调用去重），前端照常执行。
-        meta["tool_calls"], added, dropped = tool_markup.merge_tool_calls(meta["tool_calls"], text_filter.calls)
-        sys.stderr.write(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个\n")
-    if text_filter.rejected:
-        sys.stderr.write(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示\n")
-    meta["markup_stats"] = {"native":len(calls), "converted":len(text_filter.calls), "rejected":text_filter.rejected}
-    meta["reasoning_content"] = "".join(reasoning)
+    def public_config(self):
+        return public_config(self.settings, self.config_path)
 
 
-def llm_reachable():
-    """GET {base_url}/models 探活（3 秒）；只说明网络与密钥可用，不保证后续调用成功。"""
-    req = urllib.request.Request(CONFIG["base_url"].rstrip("/") + "/models",
-                                 headers={"Authorization": f"Bearer {CONFIG['api_key']}"})
-    try:
-        with urllib.request.urlopen(req, timeout=3):
-            return True
-    except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
-        return False
+    def match_ligand(self, query):
+        q = (query or "").strip()
+        if not q:
+            return dict(matched=False, reason="empty")
+        m = re.fullmatch(r"[Ll]\s*0*(\d{1,2})", q)              # L19 / l 19 / L019
+        if m:
+            lid = f"L{int(m.group(1)):02d}"
+            hit = next((l for l in self.catalog.ligands if l["id"] == lid), None)
+            if hit:
+                return dict(matched=True, ligand_id=lid, how="编号")
+        hit = next((l for l in self.catalog.ligands if norm_text(l["name"]) == norm_text(q)), None)
+        if hit:
+            return dict(matched=True, ligand_id=hit["id"], how="名称")
+        if Chem is not None:
+            mol = Chem.MolFromSmiles(q)
+            if mol is None:
+                return dict(matched=False, reason="invalid_smiles")
+            for a in mol.GetAtoms():
+                a.SetAtomMapNum(0)
+            key = Chem.MolToInchiKey(mol)
+            hit = next((l for l in self.catalog.ligands if l["inchikey"] == key), None)
+            if hit:
+                return dict(matched=True, ligand_id=hit["id"], how="InChIKey（RDKit 规范化）")
+            return dict(matched=False, reason="not_precomputed", canonical=Chem.MolToSmiles(mol), inchikey=key)
+        plain = re.sub(r":\d+\]", "]", q)
+        hit = next((l for l in self.catalog.ligands if plain in (l["smiles"], l["smiles_source"])), None)
+        if hit:
+            return dict(matched=True, ligand_id=hit["id"], how="规范 SMILES 字符串")
+        return dict(matched=False, reason="not_precomputed")
+
+
+    def read_prompt(self, name):
+        p = self.settings.prompts_dir / name
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+    def step_prompt(self, step, mode):
+        """自动讲解保留“引导”行；用户提问时删掉，避免模型顺手催下一步。"""
+        text = self.read_prompt(f"step{step}.md")
+        if mode != "narrate":
+            text = re.sub(r"(?m)^\s*[-*]?\s*（仅自动讲解时）引导[:：].*$", "", text)
+        return text
+
+
+    def trim_history(self, history):
+        """取最近 self.history_limit 条消息，但不能把一组工具调用切成两半。
+
+        ⚠️ 坑：每条 role="tool" 消息都必须紧跟在发出这个 tool_call 的 assistant 消息后面。
+        如果截断点正好落在 tool 消息上，DeepSeek 会因为“找不到对应的 tool_call”而返回 400。
+        所以截断点往前挪，直到不是 tool 消息为止。
+        """
+        start = max(0, len(history) - self.history_limit)
+        while start > 0 and history[start].get("role") == "tool":
+            start -= 1
+        return history[start:]
+
+
+    def runtime_key(self):
+        return (self.settings.base_url, self.settings.model, self.settings.api_key, bool(self.settings.mock), bool(self.settings.offline_only))
+
+
+    def runtime_info(self):
+        info = {"requested_model": self.settings.model}
+        cached = self.last_runtime
+        if cached and cached[0] == self.runtime_key():
+            info.update(cached[1])
+        return info
+
+
+    def build_messages(self, step, state, history, mode, with_tools=False):
+        system = self.read_prompt("system.md") + "\n\n" + self.step_prompt(step, mode) + "\n\n" + MODE_GUIDE[mode]
+        if with_tools:
+            system += "\n\n" + TOOL_GUIDE
+        # 配体目录：供模型识别编号和名称。推荐时由 search_ligands 工具在程序里按字段筛选，更可靠。
+        catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in self.catalog.ligands]
+        system += "\n配体目录（识别编号与名称用；推荐请调用 search_ligands）：\n" + json.dumps(catalog, ensure_ascii=False)
+        facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
+        facts += "\n\n【运行信息】\n" + json.dumps(self.runtime_info(), ensure_ascii=False)
+        msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
+        for m in self.trim_history(history):
+            api_m = to_api_message(m)
+            # 普通的空消息丢掉；但带 tool_calls 的 assistant 消息 content 本来就可能为空，不能丢
+            if api_m and (api_m.get("content") or api_m.get("tool_calls") or api_m["role"] == "tool"):
+                msgs.append(api_m)
+        if mode == "narrate":
+            msgs.append({"role": "user", "content": f"请讲解第 {step} 步，并引导进入下一步。"})
+        return msgs
+
+
+    def stream_llm(self, messages, meta, tools=None, tool_choice=None):
+        """调用 {base_url}/chat/completions（stream=true），逐段产出正文。出错时抛异常。
+
+        推理型模型（如 deepseek-flash / deepseek-reasoner）的思考过程走 reasoning_content，
+        不显示，但同样占 max_tokens；max_tokens 设小了正文会在句中被截断（finish_reason = length）。
+
+        结束后写入 meta：
+          finish_reason      结束原因（"stop" / "length" / "tool_calls"）
+          tool_calls         模型请求调用的工具（已拼接完整）；没有则为 []
+          reasoning_content  思考内容；有 tool_calls 时前端要原样存下，下一轮回传
+        """
+        url = self.settings.base_url.rstrip("/") + "/chat/completions"
+        payload = dict(model=self.settings.model, messages=messages, stream=True,
+                       temperature=self.settings.temperature,
+                       max_tokens=self.settings.max_tokens)
+        if tools:
+            payload["tools"] = tools                          # ① 把工具说明书一起发给模型
+            if tool_choice:
+                payload["tool_choice"] = tool_choice           # "auto"：模型自己决定；"none"：本轮禁止调工具
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
+            "Content-Type": "application/json", "Authorization": f"Bearer {self.settings.api_key}"})
+
+        request_key = self.runtime_key()
+        response_runtime = {}
+        calls = {}            # index -> 正在拼接的 tool_call
+        reasoning = []
+        text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
+        with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                event = json.loads(data)
+                for field in ("model", "system_fingerprint"):
+                    if event.get(field) is not None:
+                        response_runtime[field] = event[field]
+                # 每次响应从空值开始，避免把上一响应的指纹误配到本次模型。
+                self.last_runtime = (request_key, dict(response_runtime))
+                for ch in event.get("choices") or []:
+                    meta["finish_reason"] = ch.get("finish_reason") or meta.get("finish_reason")
+                    delta = ch.get("delta") or {}
+                    if delta.get("reasoning_content"):
+                        reasoning.append(delta["reasoning_content"])
+                    if delta.get("content"):
+                        yield from text_filter.feed(delta["content"])
+                    # ② 模型的“请求单”
+                    # ⚠️ 坑：流式模式下，一个 tool_call 会被拆成很多片到达：
+                    #   第一片带 id 和 function.name，后面每片只带 arguments 的一小段字符串。
+                    #   要按 index 归到同一个 tool_call 里，把 arguments 逐段拼起来，流结束后才是完整 JSON。
+                    for tc in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(tc.get("index", 0), {
+                            "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        if tc.get("id"):
+                            slot["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name") and not slot["function"]["name"]:
+                            slot["function"]["name"] = fn["name"]
+                        if fn.get("arguments"):
+                            slot["function"]["arguments"] += fn["arguments"]
+        yield from text_filter.finish()
+        meta["tool_calls"] = [calls[i] for i in sorted(calls)]
+        if text_filter.calls:
+            # ⚠️ 坑：DeepSeek V4 偶尔把工具调用写成正文里的 <｜DSML｜…> 标记，而不是 tool_calls 字段。
+            # 这里把成功解析的调用补进 tool_calls（与原生调用去重），前端照常执行。
+            meta["tool_calls"], added, dropped = tool_markup.merge_tool_calls(meta["tool_calls"], text_filter.calls)
+            sys.stderr.write(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个\n")
+        if text_filter.rejected:
+            sys.stderr.write(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示\n")
+        meta["markup_stats"] = {"native":len(calls), "converted":len(text_filter.calls), "rejected":text_filter.rejected}
+        meta["reasoning_content"] = "".join(reasoning)
+
+
+    def llm_reachable(self):
+        """GET {base_url}/models 探活（3 秒）；只说明网络与密钥可用，不保证后续调用成功。"""
+        req = urllib.request.Request(self.settings.base_url.rstrip("/") + "/models",
+                                     headers={"Authorization": f"Bearer {self.settings.api_key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=3):
+                return True
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            return False
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
-        super().__init__(*a, directory=str(WEB), **kw)
+        self._app = a[2].app  # 每个请求固定一个配置快照，热更新不混用新旧配置。
+        super().__init__(*a, directory=str(self._app.settings.web_dir), **kw)
+
+    @property
+    def app(self):
+        return self._app
 
     def log_message(self, fmt, *args):            # 只记 API，静态文件不刷屏
         if self.path.startswith("/api/"):
@@ -382,13 +356,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/status":
-            if CONFIG.get("mock"):
+            if self.app.settings.mock:
                 llm = "mock"
             else:
-                llm = "offline" if is_offline() else ("online" if llm_reachable() else "unreachable")
-            return self.send_json(dict(llm=llm, model=runtime_info().get("model", CONFIG["model"]), requested_model=CONFIG["model"], system_fingerprint=runtime_info().get("system_fingerprint"), rdkit=Chem is not None))
+                llm = "offline" if self.app.is_offline() else ("online" if self.app.llm_reachable() else "unreachable")
+            return self.send_json(dict(llm=llm, model=self.app.runtime_info().get("model", self.app.settings.model), requested_model=self.app.settings.model, system_fingerprint=self.app.runtime_info().get("system_fingerprint"), rdkit=Chem is not None))
         if self.path == "/api/config":
-            return self.send_json(dict(public_config(), editable=self.from_localhost()))
+            return self.send_json(dict(self.app.public_config(), editable=self.from_localhost()))
         return super().do_GET()
 
     def do_POST(self):
@@ -397,7 +371,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError) as e:
             return self.send_json(dict(error=str(e)), HTTPStatus.BAD_REQUEST)
         if self.path == "/api/match":
-            return self.send_json(match_ligand(body.get("query")))
+            return self.send_json(self.app.match_ligand(body.get("query")))
         if self.path == "/api/chat":
             return self.chat(body)
         if self.path in ("/api/config", "/api/config/test"):
@@ -408,17 +382,22 @@ class Handler(SimpleHTTPRequestHandler):
         """设置只允许本机修改：密钥写进服务进程和 config.json，不回传给浏览器。"""
         if not self.from_localhost():
             return self.send_json(dict(error="只能在运行服务的这台电脑上修改设置"), HTTPStatus.FORBIDDEN)
-        before = dict(CONFIG)
-        try:
-            update_config(body, persist=not test and bool(body.get("remember", True)))
-        except (ValueError, OSError) as e:
-            CONFIG.clear(); CONFIG.update(before)
-            return self.send_json(dict(ok=False, error=str(e)), HTTPStatus.BAD_REQUEST)
-        if test:                                  # 测试：用提交的设置探活一次，然后恢复原设置
-            ok = bool(CONFIG.get("api_key")) and llm_reachable()
-            CONFIG.clear(); CONFIG.update(before)
-            return self.send_json(dict(ok=ok, error=None if ok else "连不上接口，或密钥无效"))
-        return self.send_json(dict(ok=True, **public_config()))
+        with self.server.config_lock:
+            current = self.server.app
+            try:
+                settings = update_settings(current.settings, body)
+                candidate = Application(settings, current.catalog, current.config_path)
+                if test:  # 临时实例探活，不修改共享状态。
+                    ok = bool(settings.api_key) and candidate.llm_reachable()
+                    return self.send_json(dict(ok=ok, error=None if ok else "连不上接口，或密钥无效"))
+                if bool(body.get("remember", True)) and current.config_path:
+                    save_settings(settings, current.config_path)
+                if candidate.runtime_key() == current.runtime_key():
+                    candidate.last_runtime = current.last_runtime
+                self.server.app = candidate
+            except (ValueError, OSError) as e:
+                return self.send_json(dict(ok=False, error=str(e)), HTTPStatus.BAD_REQUEST)
+        return self.send_json(dict(ok=True, **candidate.public_config()))
 
     def sse(self, obj):
         self.wfile.write(f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode())
@@ -437,10 +416,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         free_question = mode != "narrate"
         error = None
-        if CONFIG.get("mock") and mode != "narrate":
+        if self.app.settings.mock and mode != "narrate":
             llm, source = mock_llm.stream, "mock"            # 模拟模型：规则代替 DeepSeek，接口完全相同
-        elif not is_offline() and not CONFIG.get("mock"):
-            llm, source = stream_llm, "deepseek"
+        elif not self.app.is_offline() and not self.app.settings.mock:
+            llm, source = self.app.stream_llm, "deepseek"
         else:
             llm, source = None, None                          # 离线；或模拟模式下的自动讲解 → 用预写文本
         if llm:
@@ -448,25 +427,25 @@ class Handler(SimpleHTTPRequestHandler):
                 sys.stderr.write(f"→ {source}：{len(history)} 条消息，{len(tools)} 个工具，tool_choice={tool_choice}\n")
             try:
                 meta = {}
-                for delta in llm(build_messages(step, state, history, mode, bool(tools)), meta, tools, tool_choice):
+                for delta in llm(self.app.build_messages(step, state, history, mode, bool(tools)), meta, tools, tool_choice):
                     self.sse(dict(delta=delta))
                 if meta.get("tool_calls"):
                     # ② 模型请求调用工具：已在 stream_llm 里拼完整，这里一次性发给前端去执行
                     self.sse(dict(tool_calls=meta["tool_calls"],
                                   reasoning_content=meta.get("reasoning_content") or None))
-                return self.sse(dict(done=True, source=source, mode=mode, runtime=runtime_info(),
+                return self.sse(dict(done=True, source=source, mode=mode, runtime=self.app.runtime_info(),
                                      reasoning_content=meta.get("reasoning_content"),
                                      truncated=meta.get("finish_reason") == "length"))
             except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
                 error = f"{type(e).__name__}: {e}"[:200]
                 sys.stderr.write(f"LLM 调用失败，改用兜底讲解：{error}\n")
         if free_question:
-            text = read_prompt("fallback_question.md") or "当前为离线演示模式，自由提问需要连接 DeepSeek。"
+            text = self.app.read_prompt("fallback_question.md") or "当前为离线演示模式，自由提问需要连接 DeepSeek。"
         else:
-            text = fill(read_prompt(f"fallback_step{step}.md"), state)
+            text = fill(self.app.read_prompt(f"fallback_step{step}.md"), state)
         for chunk in re.findall(r".{1,12}", text, flags=re.S):   # 分段推送，前端观感与在线一致
             self.sse(dict(delta=chunk))
-        self.sse(dict(done=True, source="mock" if CONFIG.get("mock") else "fallback", mode=mode, error=error))
+        self.sse(dict(done=True, source="mock" if self.app.settings.mock else "fallback", mode=mode, error=error))
 
 
 def main():
@@ -478,17 +457,22 @@ def main():
     ap.add_argument("--mock", action="store_true",
                     help="用规则“模拟模型”代替 DeepSeek，不需要密钥也能演示和学习 tool call 全流程")
     a = ap.parse_args()
-    global CONFIG_PATH
-    CONFIG_PATH = Path(a.config).resolve()
-    CONFIG.update(load_config(a.config, a.offline))
-    CONFIG["mock"] = bool(a.mock or CONFIG.get("mock"))
-    LIGANDS.extend(json.loads((WEB / "data" / "ligands.json").read_text(encoding="utf-8")))
-    host, port = a.host or CONFIG.get("host", "127.0.0.1"), a.port or CONFIG.get("port", 8000)
-    mode = ("模拟模型（--mock）" if CONFIG["mock"] else
-            "离线兜底" if is_offline() else f"{CONFIG['model']} @ {CONFIG['base_url']}")
-    print(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(LIGANDS)} 个")
     try:
-        ThreadingHTTPServer((host, port), Handler).serve_forever()
+        settings = load_settings(a.config, {"host": a.host, "port": a.port,
+                                           "offline_only": True if a.offline else None,
+                                           "mock": True if a.mock else None})
+    except (ValueError, OSError) as error:
+        ap.error(str(error))
+    app = Application(settings, config_path=Path(a.config).resolve())
+    host, port = settings.host, settings.port
+    mode = ("模拟模型（--mock）" if app.settings.mock else
+            "离线兜底" if app.is_offline() else f"{app.settings.model} @ {app.settings.base_url}")
+    print(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(app.catalog.ligands)} 个")
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+        httpd.app = app
+        httpd.config_lock = RLock()
+        httpd.serve_forever()
     except OSError as e:
         if getattr(e, "errno", None) in (48, 98, 10048):
             print(f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python server.py --port {port + 1}")
