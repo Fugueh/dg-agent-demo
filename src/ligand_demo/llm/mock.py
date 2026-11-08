@@ -17,6 +17,7 @@
         for delta in stream: ...
         calls = stream.result.tool_calls
 """
+
 import itertools
 import json
 import re
@@ -25,7 +26,7 @@ from typing import Any, Optional
 from ligand_demo.config import Settings
 from ligand_demo.llm.base import TextStream
 
-METAL_WORDS = [            # (正则, 工具参数里的金属 key)
+METAL_WORDS = [  # (正则, 工具参数里的金属 key)
     (r"NpO2|NpO₂|镎酰|(?<![A-Za-z])Np(?![a-z])|镎", "NpO2"),
     (r"UO2|UO₂|铀酰|(?<![A-Za-z])U(?![A-Za-z])|铀", "UO2"),
     (r"Eu|铕", "Eu"),
@@ -36,8 +37,6 @@ ORDINALS = {"第一个": 0, "第二个": 1, "第三个": 2, "第四个": 3, "第
 ACT_WORDS = r"选|用|换|切换|算|那就|就要|我要|确定|确认"
 
 
-
-
 def _decide(q, messages):
     """根据用户的话，决定调哪个工具、传什么参数。返回 (工具名, 参数) 或 None。"""
     q = q.strip()
@@ -45,7 +44,7 @@ def _decide(q, messages):
     if re.search(r"不要|别|不选|为什么|是否|区别|比较|吗|？|\?", q):
         return _search_args(q)
 
-    for word, idx in ORDINALS.items():                        # “那就第一个”：从上一次搜索结果里找编号
+    for word, idx in ORDINALS.items():  # “那就第一个”：从上一次搜索结果里找编号
         if word in q:
             cands = _last_candidates(messages)
             if cands and idx < len(cands):
@@ -117,8 +116,13 @@ def _describe_result(messages, tool_msg):
         if not cands:
             return "目录里没有满足这些条件的配体，可以放宽条件再试。"
         lines = [f"{c['no']}. **{c['id']}** {c['name']}：{c['kappa']}" for c in cands]
-        return ("按预置模型的实际配位元素和齿数筛选（不是结合性能排名）：\n\n" + "\n".join(lines)
-                + "\n\n可以说“那就第一个”或“选择 " + cands[0]["id"] + "”。")
+        return (
+            "按预置模型的实际配位元素和齿数筛选（不是结合性能排名）：\n\n"
+            + "\n".join(lines)
+            + "\n\n可以说“那就第一个”或“选择 "
+            + cands[0]["id"]
+            + "”。"
+        )
     if name == "select_ligand":
         lig = res.get("ligand") or {}
         return f"已选择 {lig.get('id')}（{lig.get('name')}）。"
@@ -130,8 +134,10 @@ def _describe_result(messages, tool_msg):
 
 
 def _plain_answer():
-    return ("（模拟模型）我只认得几种固定说法，例如：“希望多齿、有硫配位”“那就第一个”“选择 L06”"
-            "“选 Eu”“下一步”。连接 DeepSeek 后可以自由提问。")
+    return (
+        "（模拟模型）我只认得几种固定说法，例如：“希望多齿、有硫配位”“那就第一个”“选择 L06”"
+        "“选 Eu”“下一步”。连接 DeepSeek 后可以自由提问。"
+    )
 
 
 class MockClient:
@@ -147,9 +153,12 @@ class MockClient:
     def runtime_info(self) -> dict[str, Any]:
         return {"requested_model": self.settings.model}
 
-    def stream(self, messages: list[dict[str, Any]],
-               tools: Optional[list[dict[str, Any]]] = None,
-               tool_choice: Optional[str] = None) -> TextStream:
+    def stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        tool_choice: Optional[str] = None,
+    ) -> TextStream:
         return TextStream(lambda result: self._produce(messages, result, tools, tool_choice))
 
     def _produce(self, messages, result, tools=None, tool_choice=None):
@@ -167,10 +176,13 @@ class MockClient:
             call = _decide(last.get("content") or "", messages)
             if call and call[0] in tool_names:
                 # ② 产出“请求单”：和 DeepSeek 返回的格式一样，arguments 是 JSON 字符串
-                result.tool_calls = [{
-                    "id": f"call_mock_{next(self._ids)}", "type": "function",
-                    "function": {"name": call[0], "arguments": json.dumps(call[1], ensure_ascii=False)},
-                }]
+                result.tool_calls = [
+                    {
+                        "id": f"call_mock_{next(self._ids)}",
+                        "type": "function",
+                        "function": {"name": call[0], "arguments": json.dumps(call[1], ensure_ascii=False)},
+                    }
+                ]
                 result.finish_reason = "tool_calls"
                 return
             text = _plain_answer()
@@ -179,4 +191,3 @@ class MockClient:
 
         for chunk in re.findall(r".{1,8}", text, flags=re.S):
             yield chunk
-

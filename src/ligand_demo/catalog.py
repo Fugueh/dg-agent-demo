@@ -10,9 +10,7 @@ class Catalog:
 
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
-        self.ligands: list[dict[str, Any]] = json.loads(
-            (data_dir / "ligands.json").read_text(encoding="utf-8")
-        )
+        self.ligands: list[dict[str, Any]] = json.loads((data_dir / "ligands.json").read_text(encoding="utf-8"))
 
     def find_ligand(self, ligand_id: str) -> Optional[dict[str, Any]]:
         return next((ligand for ligand in self.ligands if ligand["id"] == ligand_id), None)

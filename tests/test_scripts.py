@@ -8,6 +8,7 @@
 live-deepseek-smoke.py 会真实调用 DeepSeek 并消耗额度，默认跳过；
 需要时设置环境变量 LIGAND_DEMO_LIVE=1 再运行 pytest。
 """
+
 import os
 import subprocess
 import sys
@@ -17,16 +18,30 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-SCRIPTS = ["chat-service.py", "model-stream.py", "package-cli.py", "package-config.py",
-           "tool-call-server.py", "tool-markup.py"]
+SCRIPTS = [
+    "chat-service.py",
+    "model-stream.py",
+    "package-cli.py",
+    "package-config.py",
+    "tool-call-server.py",
+    "tool-markup.py",
+]
 LIVE = "live-deepseek-smoke.py"
 
 
 def run_script(name):
     env = dict(os.environ, PYTHONUTF8="1")
     env["PYTHONPATH"] = os.pathsep.join(p for p in (str(ROOT / "src"), env.get("PYTHONPATH")) if p)
-    result = subprocess.run([sys.executable, str(HERE / name)], cwd=ROOT, env=env,
-                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    result = subprocess.run(
+        [sys.executable, str(HERE / name)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
     assert result.returncode == 0, f"{name} 失败（退出码 {result.returncode}）\n{result.stdout}\n{result.stderr}"
     return result.stdout
 
@@ -37,7 +52,9 @@ def test_script(name):
     assert "PASS" in output, output
 
 
-@pytest.mark.skipif(os.environ.get("LIGAND_DEMO_LIVE") != "1", reason="真实调用 DeepSeek，设置 LIGAND_DEMO_LIVE=1 才运行")
+@pytest.mark.skipif(
+    os.environ.get("LIGAND_DEMO_LIVE") != "1", reason="真实调用 DeepSeek，设置 LIGAND_DEMO_LIVE=1 才运行"
+)
 def test_live_deepseek_smoke():
     run_script(LIVE)
 

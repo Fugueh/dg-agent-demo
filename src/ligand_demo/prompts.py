@@ -1,10 +1,12 @@
 """由对话服务调用：拼提示词、判断轮次类型、保留工具回执和截断历史，不发送模型请求。"""
+
 import json
 import re
 
 
 def fill(template, values):
     """{{a.b}} 占位符替换；缺的值写成"—"，不让模型或兜底文本看到裸占位符。"""
+
     def get(path):
         cur = values
         for part in path.split("."):
@@ -12,22 +14,28 @@ def fill(template, values):
             if cur is None:
                 return "—"
         return f"{cur:.2f}" if isinstance(cur, float) else str(cur)
+
     return re.sub(r"\{\{\s*([\w.]+)\s*\}\}", lambda m: get(m.group(1)), template)
 
 
 # 操作求助的关键词：命中才允许给“请点击……”。其余提问按技术解释处理。
 OP_WORDS = re.compile(
     r"怎么|如何|在哪|哪里|下一步|接下来|点哪|点击|按钮|操作|继续|卡住|没反应|打不开|"
-    r"报错|错误|失败|无法|不了|怎么办|开始计算|导出|打印|全屏|清屏|设置|保存|重新开始|重来")
+    r"报错|错误|失败|无法|不了|怎么办|开始计算|导出|打印|全屏|清屏|设置|保存|重新开始|重来"
+)
 
 
 MODE_GUIDE = {
     "narrate": "【本轮类型：自动讲解】按步骤提示讲解，最后可以用一句话提示下一步。",
-    "explain": ("【本轮类型：技术解释】用户只是问一个技术/概念问题，不是让你带他操作。"
-                "只回答所问，禁止出现任何操作指令、下一步建议或催促；不要以“请点击……”结尾，"
-                "不要出现“下一步”“继续”“接下来您可以”这类话。回答完即止。"),
-    "operate": ("【本轮类型：操作求助】用户遇到操作或界面问题。先直接回答问题，再给可执行步骤"
-                "（按钮名/位置），最多 4 句；不要重复讲解原理，也不要长篇展开。"),
+    "explain": (
+        "【本轮类型：技术解释】用户只是问一个技术/概念问题，不是让你带他操作。"
+        "只回答所问，禁止出现任何操作指令、下一步建议或催促；不要以“请点击……”结尾，"
+        "不要出现“下一步”“继续”“接下来您可以”这类话。回答完即止。"
+    ),
+    "operate": (
+        "【本轮类型：操作求助】用户遇到操作或界面问题。先直接回答问题，再给可执行步骤"
+        "（按钮名/位置），最多 4 句；不要重复讲解原理，也不要长篇展开。"
+    ),
 }
 
 
@@ -45,7 +53,7 @@ def answer_mode(history):
     return "operate" if OP_WORDS.search(str(last_user.get("content") or "")) else "explain"
 
 
-HISTORY_LIMIT = 16          # 只带最近若干条消息，控制长度
+HISTORY_LIMIT = 16  # 只带最近若干条消息，控制长度
 
 
 def to_api_message(m):
@@ -75,9 +83,11 @@ def to_api_message(m):
     return None
 
 
-TOOL_GUIDE = ("【本轮可调用工具】如果用户这句话是在要求推荐配体、选择配体、选择离子或进入下一步，"
-              "调用对应工具，不要只用文字回答；上面“本轮类型”的说明只约束你的文字措辞，不禁止调用工具。"
-              "工具成功后用一句话确认即可。")
+TOOL_GUIDE = (
+    "【本轮可调用工具】如果用户这句话是在要求推荐配体、选择配体、选择离子或进入下一步，"
+    "调用对应工具，不要只用文字回答；上面“本轮类型”的说明只约束你的文字措辞，不禁止调用工具。"
+    "工具成功后用一句话确认即可。"
+)
 
 
 def read_prompt(name, prompts_dir):
@@ -107,13 +117,23 @@ def trim_history(history, limit=HISTORY_LIMIT):
 
 
 def build_messages(step, state, history, mode, catalog, prompts_dir, runtime, with_tools=False):
-    system = read_prompt("system.md", prompts_dir) + "\n\n" + step_prompt(step, mode, prompts_dir) + "\n\n" + MODE_GUIDE[mode]
+    system = (
+        read_prompt("system.md", prompts_dir)
+        + "\n\n"
+        + step_prompt(step, mode, prompts_dir)
+        + "\n\n"
+        + MODE_GUIDE[mode]
+    )
     if with_tools:
         system += "\n\n" + TOOL_GUIDE
     # 配体目录：供模型识别编号和名称。推荐时由 search_ligands 工具在程序里按字段筛选，更可靠。
-    catalog = [{k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in catalog.ligands]
+    catalog = [
+        {k: l.get(k) for k in ("id", "name", "kappa", "denticity", "series", "client", "note")} for l in catalog.ligands
+    ]
     system += "\n配体目录（识别编号与名称用；推荐请调用 search_ligands）：\n" + json.dumps(catalog, ensure_ascii=False)
-    facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(state, ensure_ascii=False, indent=1)
+    facts = "【当前演示状态（由前端提供，数值以此为准，不得改动或编造）】\n" + json.dumps(
+        state, ensure_ascii=False, indent=1
+    )
     facts += "\n\n【运行信息】\n" + json.dumps(runtime, ensure_ascii=False)
     msgs = [{"role": "system", "content": system}, {"role": "system", "content": facts}]
     for m in trim_history(history):
@@ -124,4 +144,3 @@ def build_messages(step, state, history, mode, catalog, prompts_dir, runtime, wi
     if mode == "narrate":
         msgs.append({"role": "user", "content": f"请讲解第 {step} 步，并引导进入下一步。"})
     return msgs
-

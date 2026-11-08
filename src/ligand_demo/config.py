@@ -102,9 +102,14 @@ def mask(key: str) -> str:
 
 def public_config(settings: Settings, path: Optional[Path]) -> dict[str, Any]:
     """给前端看的配置：密钥只给掩码。"""
-    return dict(base_url=settings.base_url, model=settings.model,
-                offline_only=settings.offline_only, has_key=bool(settings.api_key),
-                key_masked=mask(settings.api_key), config_file=str(path) if path else None)
+    return dict(
+        base_url=settings.base_url,
+        model=settings.model,
+        offline_only=settings.offline_only,
+        has_key=bool(settings.api_key),
+        key_masked=mask(settings.api_key),
+        config_file=str(path) if path else None,
+    )
 
 
 def update_settings(settings: Settings, body: Mapping[str, Any]) -> Settings:

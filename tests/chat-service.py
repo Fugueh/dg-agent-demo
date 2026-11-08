@@ -1,4 +1,5 @@
 """直接测试对话服务事件与兜底，不启动 HTTP 服务器，不请求真实模型。"""
+
 import json
 import sys
 from pathlib import Path
@@ -17,7 +18,9 @@ def main():
         settings = Settings(offline_only=mode == "offline", mock=mode == "mock")
         service = ChatService(settings, Catalog(settings.data_dir))
         for name in ("narrate", "question"):
-            expected = [json.loads(line[5:]) for line in baseline[mode][name]["sse"].splitlines() if line.startswith("data:")]
+            expected = [
+                json.loads(line[5:]) for line in baseline[mode][name]["sse"].splitlines() if line.startswith("data:")
+            ]
             assert list(service.events(baseline[mode][name]["request"])) == expected
 
     class Client:
@@ -34,17 +37,20 @@ def main():
 
         def stream(self, messages, tools=None, tool_choice=None):
             self.tools = tools
+
             def produce(result):
                 try:
                     yield "部分正文"
                     if self.fail:
                         raise OSError("local failure")
-                    result.tool_calls = [{"id": "call_test", "type": "function",
-                                          "function": {"name": "advance_step", "arguments": "{}"}}]
+                    result.tool_calls = [
+                        {"id": "call_test", "type": "function", "function": {"name": "advance_step", "arguments": "{}"}}
+                    ]
                     result.reasoning_content = "思考"
                     result.finish_reason = "length"
                 finally:
                     self.closed = True
+
             return TextStream(produce)
 
     settings = Settings(api_key="local-test")
@@ -58,7 +64,9 @@ def main():
     assert events[-1]["truncated"] is True and events[-1]["source"] == "deepseek"
     assert client.closed
     client = Client(fail=True)
-    events = list(ChatService(settings, catalog, client).events({"step": 2, "state": {"metal": {"label": "Eu³⁺", "charge": 3}}}))
+    events = list(
+        ChatService(settings, catalog, client).events({"step": 2, "state": {"metal": {"label": "Eu³⁺", "charge": 3}}})
+    )
     assert events[0] == {"delta": "部分正文"}
     assert events[-1] == {"done": True, "source": "fallback", "mode": "narrate", "error": "OSError: local failure"}
     assert "Eu" in "".join(event.get("delta", "") for event in events)

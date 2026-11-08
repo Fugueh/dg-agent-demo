@@ -1,4 +1,5 @@
 """由 ChatService 调用的 DeepSeek 客户端：转发消息、拼接工具分片、收集思考及处理 DSML。"""
+
 import itertools
 import json
 import logging
@@ -23,14 +24,22 @@ class DeepSeekClient:
         self.last_runtime: Optional[tuple[Any, dict[str, Any]]] = None
         self.dsml_ids = itertools.count(1)
 
-    def stream(self, messages: list[dict[str, Any]],
-               tools: Optional[list[dict[str, Any]]] = None,
-               tool_choice: Optional[str] = None) -> TextStream:
+    def stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        tool_choice: Optional[str] = None,
+    ) -> TextStream:
         return TextStream(lambda result: self._produce(messages, result, tools, tool_choice))
 
     def runtime_key(self):
-        return (self.settings.base_url, self.settings.model, self.settings.api_key, bool(self.settings.mock), bool(self.settings.offline_only))
-
+        return (
+            self.settings.base_url,
+            self.settings.model,
+            self.settings.api_key,
+            bool(self.settings.mock),
+            bool(self.settings.offline_only),
+        )
 
     def runtime_info(self):
         info = {"requested_model": self.settings.model}
@@ -38,7 +47,6 @@ class DeepSeekClient:
         if cached and cached[0] == self.runtime_key():
             info.update(cached[1])
         return info
-
 
     def _produce(self, messages, result, tools=None, tool_choice=None):
         """调用 {base_url}/chat/completions（stream=true），逐段产出正文。出错时抛异常。
@@ -52,21 +60,29 @@ class DeepSeekClient:
           reasoning_content  思考内容；有 tool_calls 时前端要原样存下，下一轮回传
         """
         url = self.settings.base_url.rstrip("/") + "/chat/completions"
-        payload = dict(model=self.settings.model, messages=messages, stream=True,
-                       temperature=self.settings.temperature,
-                       max_tokens=self.settings.max_tokens)
+        payload = dict(
+            model=self.settings.model,
+            messages=messages,
+            stream=True,
+            temperature=self.settings.temperature,
+            max_tokens=self.settings.max_tokens,
+        )
         if tools:
-            payload["tools"] = tools                          # ① 把工具说明书一起发给模型
+            payload["tools"] = tools  # ① 把工具说明书一起发给模型
             if tool_choice:
-                payload["tool_choice"] = tool_choice           # "auto"：模型自己决定；"none"：本轮禁止调工具
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
-            "Content-Type": "application/json", "Authorization": f"Bearer {self.settings.api_key}"})
+                payload["tool_choice"] = tool_choice  # "auto"：模型自己决定；"none"：本轮禁止调工具
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.settings.api_key}"},
+        )
 
         request_key = self.runtime_key()
         response_runtime = {}
-        calls: dict[int, dict[str, Any]] = {}            # index -> 正在拼接的 tool_call
+        calls: dict[int, dict[str, Any]] = {}  # index -> 正在拼接的 tool_call
         reasoning = []
-        text_filter = dsml.StreamFilter(self.dsml_ids)   # 兜底：模型把工具调用写进正文时截下来（见 dsml.py）
+        text_filter = dsml.StreamFilter(self.dsml_ids)  # 兜底：模型把工具调用写进正文时截下来（见 dsml.py）
         with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
@@ -94,8 +110,10 @@ class DeepSeekClient:
                     #   第一片带 id 和 function.name，后面每片只带 arguments 的一小段字符串。
                     #   要按 index 归到同一个 tool_call 里，把 arguments 逐段拼起来，流结束后才是完整 JSON。
                     for tc in delta.get("tool_calls") or []:
-                        slot = calls.setdefault(tc.get("index", 0), {
-                            "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        slot = calls.setdefault(
+                            tc.get("index", 0),
+                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
                         if tc.get("id"):
                             slot["id"] = tc["id"]
                         fn = tc.get("function") or {}
@@ -112,17 +130,20 @@ class DeepSeekClient:
             logger.warning(f"正文中的工具调用标记：转换 {added} 个，与原生 tool_calls 重复而丢弃 {dropped} 个")
         if text_filter.rejected:
             logger.warning(f"正文中有 {text_filter.rejected} 段工具调用标记不完整，未执行，已原样显示")
-        result.markup_stats = {"native":len(calls), "converted":len(text_filter.calls), "rejected":text_filter.rejected}
+        result.markup_stats = {
+            "native": len(calls),
+            "converted": len(text_filter.calls),
+            "rejected": text_filter.rejected,
+        }
         result.reasoning_content = "".join(reasoning)
-
 
     def reachable(self):
         """GET {base_url}/models 探活（3 秒）；只说明网络与密钥可用，不保证后续调用成功。"""
-        req = urllib.request.Request(self.settings.base_url.rstrip("/") + "/models",
-                                     headers={"Authorization": f"Bearer {self.settings.api_key}"})
+        req = urllib.request.Request(
+            self.settings.base_url.rstrip("/") + "/models", headers={"Authorization": f"Bearer {self.settings.api_key}"}
+        )
         try:
             with urllib.request.urlopen(req, timeout=3):
                 return True
         except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
             return False
-

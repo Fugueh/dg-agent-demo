@@ -26,6 +26,7 @@ Demo 后端：静态文件 + SMILES 匹配 + DeepSeek（OpenAI 兼容）讲解�
 
 api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演示用服务，不要暴露到公网。
 """
+
 import json
 import logging
 from http import HTTPStatus
@@ -52,10 +53,8 @@ class Application:
     def is_offline(self):
         return self.settings.is_offline()
 
-
     def public_config(self):
         return public_config(self.settings, self.config_path)
-
 
     def runtime_key(self):
         return self.chat_service.probe_client.runtime_key()
@@ -71,11 +70,17 @@ class Application:
             llm = "mock"
         else:
             llm = "offline" if self.is_offline() else ("online" if self.llm_reachable() else "unreachable")
-        return dict(llm=llm, model=self.runtime_info().get("model", self.settings.model), requested_model=self.settings.model, system_fingerprint=self.runtime_info().get("system_fingerprint"), rdkit=Chem is not None)
+        return dict(
+            llm=llm,
+            model=self.runtime_info().get("model", self.settings.model),
+            requested_model=self.settings.model,
+            system_fingerprint=self.runtime_info().get("system_fingerprint"),
+            rdkit=Chem is not None,
+        )
 
 
 class Handler(SimpleHTTPRequestHandler):
-    server: "DemoHTTPServer"   # 只给类型检查用：本 Handler 只挂在 DemoHTTPServer 上
+    server: "DemoHTTPServer"  # 只给类型检查用：本 Handler 只挂在 DemoHTTPServer 上
 
     def __init__(self, *a, **kw):
         self._app = a[2].app  # 每个请求固定一个配置快照，热更新不混用新旧配置。
@@ -85,7 +90,7 @@ class Handler(SimpleHTTPRequestHandler):
     def app(self):
         return self._app
 
-    def log_message(self, fmt, *args):            # 只记 API，静态文件不刷屏
+    def log_message(self, fmt, *args):  # 只记 API，静态文件不刷屏
         if self.path.startswith("/api/"):
             logger.info("%s %s", self.log_date_time_string(), fmt % args)
 
@@ -154,8 +159,6 @@ class Handler(SimpleHTTPRequestHandler):
                 self.sse(event)
         finally:
             events.close()
-
-
 
 
 class DemoHTTPServer(ThreadingHTTPServer):

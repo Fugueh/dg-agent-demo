@@ -20,8 +20,7 @@ def main():
     environment = {key: value for key, value in os.environ.items() if key != "DEEPSEEK_API_KEY"}
     with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, environment, clear=True):
         path = Path(directory) / "config.json"
-        path.write_text(json.dumps({"model": "file-model", "port": 8123,
-                                    "api_key": "file-secret", "custom": "keep"}))
+        path.write_text(json.dumps({"model": "file-model", "port": 8123, "api_key": "file-secret", "custom": "keep"}))
         settings = load_settings(path)
         assert settings.model == "file-model" and settings.port == 8123
         assert load_settings(None).model == "deepseek-flash"
@@ -38,9 +37,16 @@ def main():
             pass
         else:
             raise AssertionError("Settings 必须不可变")
-        for changes in ({"port": 0}, {"port": 65536}, {"port": True},
-                        {"temperature": 3}, {"timeout_s": 0}, {"max_tokens": -1},
-                        {"base_url": "ftp://host"}, {"base_url": "https://"}):
+        for changes in (
+            {"port": 0},
+            {"port": 65536},
+            {"port": True},
+            {"temperature": 3},
+            {"timeout_s": 0},
+            {"max_tokens": -1},
+            {"base_url": "ftp://host"},
+            {"base_url": "https://"},
+        ):
             try:
                 replace(settings, **changes).validate()
             except ValueError:
@@ -64,19 +70,25 @@ def main():
         httpd = DemoHTTPServer(("127.0.0.1", 0), Application(settings, config_path=path))
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
+
         def post(endpoint, body):
             request = urllib.request.Request(
                 f"http://127.0.0.1:{httpd.server_port}" + endpoint,
-                data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"},
+            )
             with urllib.request.urlopen(request, timeout=3) as response:
                 return json.load(response)
+
         try:
             original = httpd.app
             original_file = path.read_bytes()
+
             def reachable(candidate):
                 assert candidate is not original and candidate.settings.model == "probe-model"
                 assert httpd.app is original
                 return True
+
             with patch.object(Application, "llm_reachable", reachable):
                 assert post("/api/config/test", {"model": "probe-model"})["ok"] is True
             assert httpd.app is original and path.read_bytes() == original_file

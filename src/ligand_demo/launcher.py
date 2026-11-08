@@ -11,6 +11,7 @@
   服务进程通过 PYTHONPATH=src 直接加载源码，所以客户已有的解释器（--no-venv）什么都不用装。
 - 端口 8000 被占用时自动往后找 8001–8010，不抛 traceback。
 """
+
 import argparse
 import ast
 import logging
@@ -48,7 +49,11 @@ def optional_requirements(group):
         requirements = ast.literal_eval(entry.group(1))
     except (SyntaxError, ValueError) as error:
         raise ValueError("可选依赖需要使用字符串数组") from error
-    if not isinstance(requirements, list) or not requirements or not all(isinstance(item, str) and item for item in requirements):
+    if (
+        not isinstance(requirements, list)
+        or not requirements
+        or not all(isinstance(item, str) and item for item in requirements)
+    ):
         raise ValueError("可选依赖需要使用非空字符串数组")
     return requirements
 
@@ -59,16 +64,24 @@ def venv_python(venv):
 
 def can_run(py):
     try:
-        return subprocess.run([py, "-c", "import sys"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+        return (
+            subprocess.run(
+                [py, "-c", "import sys"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20
+            ).returncode
+            == 0
+        )
     except (OSError, subprocess.SubprocessError):
         return False
 
 
 def can_import(py, mod):
     try:
-        return subprocess.run([py, "-c", f"import {mod}"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+        return (
+            subprocess.run(
+                [py, "-c", f"import {mod}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30
+            ).returncode
+            == 0
+        )
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -81,8 +94,18 @@ def pip_install(py):
         logger.info(f"读取可选依赖失败：{error}")
         return False
     # 项目依赖统一走 USTC，不回退到其他安装源。
-    tries = [[py, "-m", "pip", "install", *requirements, "--disable-pip-version-check",
-              "-i", "https://mirrors.ustc.edu.cn/pypi/simple"]]
+    tries = [
+        [
+            py,
+            "-m",
+            "pip",
+            "install",
+            *requirements,
+            "--disable-pip-version-check",
+            "-i",
+            "https://mirrors.ustc.edu.cn/pypi/simple",
+        ]
+    ]
     for cmd in tries:
         logger.info("安装依赖（首次启动需要联网，约 1–3 分钟）…")
         try:
@@ -103,7 +126,7 @@ def ensure_python(no_venv=False):
     vpy = venv_python(venv)
     if not vpy.exists() or not can_run(str(vpy)):
         if venv.exists():
-            shutil.rmtree(venv, ignore_errors=True)          # 清掉上次失败留下的半成品
+            shutil.rmtree(venv, ignore_errors=True)  # 清掉上次失败留下的半成品
         logger.info("首次启动：创建本地运行环境 .venv …")
         try:
             subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=HERE, timeout=180, check=True)
@@ -126,7 +149,9 @@ def ensure_python(no_venv=False):
             need = True
     if need:
         ok = pip_install(str(vpy))
-        logger.info("依赖安装完成。" if ok else "依赖安装失败：rdkit 不可用，演示仍可运行（只认规范 SMILES / 编号 / 名称）。")
+        logger.info(
+            "依赖安装完成。" if ok else "依赖安装失败：rdkit 不可用，演示仍可运行（只认规范 SMILES / 编号 / 名称）。"
+        )
         try:
             marker.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
         except OSError:

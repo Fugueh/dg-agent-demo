@@ -7,6 +7,7 @@
   4. 配了 api_key 时，再真实调用一次 DeepSeek（不配就跳过）
 全部通过返回 0。
 """
+
 import argparse
 import json
 import logging
@@ -64,16 +65,18 @@ class SelfCheck:
         logger.info(f"  [{'通过' if ok else '失败'}] {name}{('：' + detail) if detail else ''}")
         return ok
 
-
     def static_checks(self):
         logger.info("1. 运行环境")
         v = sys.version_info
         self.check(f"Python {v.major}.{v.minor}.{v.micro}", v >= (3, 9), "" if v >= (3, 9) else "需要 3.9 及以上")
         try:
             import rdkit
+
             self.check(f"RDKit {rdkit.__version__}", True, "SMILES 任意写法都能匹配")
         except ImportError:
-            logger.info("  [提示] 未安装 RDKit：只认规范 SMILES、编号（L19）和名称。开发环境可选：pip install -e .[rdkit]")
+            logger.info(
+                "  [提示] 未安装 RDKit：只认规范 SMILES、编号（L19）和名称。开发环境可选：pip install -e .[rdkit]"
+            )
 
         logger.info("2. 数据文件")
         data = self.settings.data_dir
@@ -95,11 +98,21 @@ class SelfCheck:
         self.check("模拟模型 mock_llm.py", (Path(__file__).resolve().parent / "llm" / "mock.py").exists())
         self.check("工具调用兜底 tool_markup.py", (Path(__file__).resolve().parent / "llm" / "dsml.py").exists())
 
-
     def server_checks(self, config):
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        args = [sys.executable, "-X", "utf8", "-m", "ligand_demo", "serve", "--port", str(port), "--config", str(config)]
+        args = [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-m",
+            "ligand_demo",
+            "serve",
+            "--port",
+            str(port),
+            "--config",
+            str(config),
+        ]
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen(args, cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -121,11 +134,19 @@ class SelfCheck:
             self.check("未预置体系提示（苯）", not m.get("matched"))
             status, _ = get(base + "/data/systems/Eu_L19.json")
             self.check("体系数据可下载", status == 200)
-            text, done = sse_text(post(base + "/api/chat", {"step": 2, "state": {"metal": {"label": "Eu³⁺", "charge": 3}}}, timeout=90))
+            text, done = sse_text(
+                post(base + "/api/chat", {"step": 2, "state": {"metal": {"label": "Eu³⁺", "charge": 3}}}, timeout=90)
+            )
             if st.get("llm") == "online":
                 logger.info("4. DeepSeek")
                 ok = done.get("source") == "deepseek" and len(text) > 20
-                self.check("真实调用", ok, f"{len(text)} 字" + ("，被截断" if done.get("truncated") else "") if ok else (done.get("error") or "返回为空"))
+                self.check(
+                    "真实调用",
+                    ok,
+                    f"{len(text)} 字" + ("，被截断" if done.get("truncated") else "")
+                    if ok
+                    else (done.get("error") or "返回为空"),
+                )
             else:
                 self.check("离线讲解", done.get("source") == "fallback" and "Eu" in text, f"{len(text)} 字")
                 if st.get("llm") == "unreachable":

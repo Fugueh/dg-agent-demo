@@ -1,4 +1,5 @@
 """仅为兼容 python server.py 保留；直接加载本地源码，不安装项目。"""
+
 import sys
 from pathlib import Path
 

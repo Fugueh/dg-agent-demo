@@ -63,9 +63,12 @@ class TextStream(Iterator[str]):
 class LLMClient(Protocol):
     """真实与模拟客户端使用完全一致的调用接口。"""
 
-    def stream(self, messages: list[dict[str, Any]],
-               tools: Optional[list[dict[str, Any]]] = None,
-               tool_choice: Optional[str] = None) -> TextStream: ...
+    def stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        tool_choice: Optional[str] = None,
+    ) -> TextStream: ...
 
     def reachable(self) -> bool: ...
 

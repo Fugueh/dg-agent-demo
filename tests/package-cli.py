@@ -1,7 +1,8 @@
 """入口与启动器回归：不安装依赖，不打开浏览器，不改动预计算数据。
 
-    python tests/package-cli.py
+python tests/package-cli.py
 """
+
 import os
 import subprocess
 import sys
@@ -19,11 +20,21 @@ def main():
     env.pop("DEEPSEEK_API_KEY", None)
     # 四个子命令都能看帮助；无 RDKit 时 build-data 也能导入
     for command in ("serve", "launch", "check", "build-data"):
-        result = subprocess.run([sys.executable, "-m", "ligand_demo", command, "--help"],
-                                env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        result = subprocess.run(
+            [sys.executable, "-m", "ligand_demo", command, "--help"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
         assert result.returncode == 0, (command, result.stderr)
-    result = subprocess.run([sys.executable, "-c", "import sys; import ligand_demo.build_data; assert 'rdkit' not in sys.modules"],
-                            env=env, capture_output=True, timeout=20)
+    result = subprocess.run(
+        [sys.executable, "-c", "import sys; import ligand_demo.build_data; assert 'rdkit' not in sys.modules"],
+        env=env,
+        capture_output=True,
+        timeout=20,
+    )
     assert result.returncode == 0
 
     # 只安装 pyproject 里 rdkit 组的发行包，不安装本项目自身
@@ -47,19 +58,24 @@ def main():
         vpy = launcher.venv_python(root / ".venv")
         vpy.parent.mkdir(parents=True)
         vpy.touch()
-        with patch.object(launcher, "HERE", root), patch.object(launcher, "can_run", return_value=True), \
-             patch.object(launcher, "can_import", side_effect=lambda py, module: module == "pip"), \
-             patch.object(launcher, "pip_install", return_value=False) as install, \
-             patch.dict(os.environ, {"DG_DEMO_NO_VENV": ""}):
+        with (
+            patch.object(launcher, "HERE", root),
+            patch.object(launcher, "can_run", return_value=True),
+            patch.object(launcher, "can_import", side_effect=lambda py, module: module == "pip"),
+            patch.object(launcher, "pip_install", return_value=False) as install,
+            patch.dict(os.environ, {"DG_DEMO_NO_VENV": ""}),
+        ):
             assert launcher.ensure_python() == str(vpy)
             install.assert_called_once_with(str(vpy))
             assert (root / ".venv" / launcher.READY).exists()
 
     # launch 转发 --mock/--offline/端口给 serve，并让子进程从 src/ 加载包
-    with patch.object(launcher, "ensure_python", return_value=sys.executable), \
-         patch.object(launcher, "free_port", return_value=18001), \
-         patch.object(launcher.subprocess, "call", return_value=0) as call, \
-         patch.object(launcher.threading, "Thread") as thread:
+    with (
+        patch.object(launcher, "ensure_python", return_value=sys.executable),
+        patch.object(launcher, "free_port", return_value=18001),
+        patch.object(launcher.subprocess, "call", return_value=0) as call,
+        patch.object(launcher.threading, "Thread") as thread,
+    ):
         assert launcher.main(["--no-venv", "--no-browser", "--mock", "--offline"]) == 0
         args = call.call_args.args[0]
         assert args == [sys.executable, "-m", "ligand_demo", "serve", "--port", "18001", "--offline", "--mock"]
