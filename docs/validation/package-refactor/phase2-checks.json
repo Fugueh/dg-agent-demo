@@ -440,5 +440,179 @@
     ],
     "assertions": "unchanged",
     "syntax": "Python 3.9 parsed"
+  },
+  {
+    "step": "chat",
+    "checks": [
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "selftest.py --config config.example.json",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "selftest.py --config config.example.json",
+        "PASS"
+      ],
+      [
+        "node",
+        "chat-selection",
+        "PASS"
+      ],
+      [
+        "node",
+        "tool-call-actions",
+        "PASS"
+      ],
+      [
+        "node",
+        "agent-loop",
+        "PASS"
+      ],
+      [
+        "curl",
+        "offline",
+        "status + SSE exactly match phase1"
+      ],
+      [
+        "curl",
+        "mock",
+        "status + SSE exactly match phase1"
+      ]
+    ],
+    "assertions": "unchanged",
+    "syntax": "Python 3.9 parsed"
+  },
+  {
+    "step": "chat-final",
+    "checks": [
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\chat-service.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe",
+        "selftest.py --config config.example.json",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\chat-service.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe",
+        "selftest.py --config config.example.json",
+        "PASS"
+      ],
+      [
+        "node",
+        "chat-selection",
+        "PASS"
+      ],
+      [
+        "node",
+        "tool-call-actions",
+        "PASS"
+      ],
+      [
+        "node",
+        "agent-loop",
+        "PASS"
+      ],
+      [
+        "curl",
+        "offline",
+        "status + SSE exactly match phase1"
+      ],
+      [
+        "curl",
+        "mock",
+        "status + SSE exactly match phase1"
+      ]
+    ],
+    "assertions": "unchanged",
+    "syntax": "Python 3.9 parsed"
   }
 ]

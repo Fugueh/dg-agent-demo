@@ -38,7 +38,7 @@ from ligand_demo.llm.deepseek import DeepSeekClient
 from threading import RLock
 
 from ligand_demo.matching import Chem, match_ligand
-from ligand_demo.prompts import answer_mode, build_messages, read_prompt, fill
+from ligand_demo.chat import ChatService
 
 
 # 操作求助的关键词：命中才允许给“请点击……”。其余提问按技术解释处理。
@@ -56,6 +56,8 @@ class Application:
         self.config_path = config_path
         self.deepseek_client = DeepSeekClient(settings)
         self.mock_client = MockClient(settings)
+        self.chat_service = ChatService(settings, self.catalog,
+                                        self.mock_client if settings.mock else self.deepseek_client)
 
     def is_offline(self):
         return self.settings.is_offline()
@@ -159,50 +161,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.flush()
 
     def chat(self, body):
-        step = int(body.get("step") or 1)
-        state = body.get("state") or {}
-        history = body.get("messages") or []
-        mode = answer_mode(history)
-        # 工具只在用户提问时提供；自动讲解不需要改界面，不给工具
-        tools = body.get("tools") if mode != "narrate" else None
-        tool_choice = body.get("tool_choice") if body.get("tool_choice") in ("auto", "none") else "auto"
+        events = self.app.chat_service.events(body)
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.end_headers()
-        free_question = mode != "narrate"
-        error = None
-        if self.app.settings.mock and mode != "narrate":
-            llm, source = self.app.mock_client.stream, "mock"            # 模拟模型：规则代替 DeepSeek，接口完全相同
-        elif not self.app.is_offline() and not self.app.settings.mock:
-            llm, source = self.app.deepseek_client.stream, "deepseek"
-        else:
-            llm, source = None, None                          # 离线；或模拟模式下的自动讲解 → 用预写文本
-        if llm:
-            if tools:
-                sys.stderr.write(f"→ {source}：{len(history)} 条消息，{len(tools)} 个工具，tool_choice={tool_choice}\n")
-            try:
-                messages = build_messages(step, state, history, mode, self.app.catalog, self.app.settings.prompts_dir, self.app.runtime_info(), bool(tools))
-                with llm(messages, tools, tool_choice) as stream:
-                    for delta in stream:
-                        self.sse(dict(delta=delta))
-                    result = stream.result
-                if result.tool_calls:
-                    # ② 模型请求调用工具：已在客户端流里拼完整，这里一次性发给前端去执行
-                    self.sse(dict(tool_calls=result.tool_calls,
-                                  reasoning_content=result.reasoning_content or None))
-                return self.sse(dict(done=True, source=source, mode=mode, runtime=self.app.runtime_info(),
-                                     reasoning_content=result.reasoning_content,
-                                     truncated=result.finish_reason == "length"))
-            except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, KeyError, json.JSONDecodeError) as e:
-                error = f"{type(e).__name__}: {e}"[:200]
-                sys.stderr.write(f"LLM 调用失败，改用兜底讲解：{error}\n")
-        if free_question:
-            text = read_prompt("fallback_question.md", self.app.settings.prompts_dir) or "当前为离线演示模式，自由提问需要连接 DeepSeek。"
-        else:
-            text = fill(read_prompt(f"fallback_step{step}.md", self.app.settings.prompts_dir), state)
-        for chunk in re.findall(r".{1,12}", text, flags=re.S):   # 分段推送，前端观感与在线一致
-            self.sse(dict(delta=chunk))
-        self.sse(dict(done=True, source="mock" if self.app.settings.mock else "fallback", mode=mode, error=error))
+        try:
+            for event in events:
+                self.sse(event)
+        finally:
+            events.close()
 
 
 def main():
