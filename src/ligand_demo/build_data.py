@@ -1,6 +1,6 @@
-"""把 rough_ligands 的预计算结果整理成 Demo 前端读的 JSON。
+"""由 CLI 的 build-data 子命令调用；把 rough_ligands 的预计算结果整理成 Demo 前端读的 JSON。
 
-    python -X utf8 build_data.py [--src <rough_ligands 目录>] [--check]
+    python -X utf8 -m ligand_demo build-data [--src <rough_ligands 目录>] [--check]
 
 输出 web/data/：ligands.json、metals.json、selectivity.json、systems/<M>_L<id>.json。
 需要 RDKit（只用于 SMILES 规范化），在 chem_env 里跑。只读源目录。
@@ -10,16 +10,13 @@
   CSV 里的水仍是替代值（water_ref = fallback）时，这里改用本级别 H2O_free 的 .out 重算：
   ΔX_new = ΔX_old + n × (X_w,new − X_w,old)。--check 先用替代水复算 CSV，逐位一致才继续。
 """
-import argparse, csv, json, math, re, sys
+import logging, argparse, csv, json, math, re, sys
 from pathlib import Path
 
-from rdkit import Chem, RDLogger
-from rdkit.Chem import rdMolDescriptors
-RDLogger.DisableLog("rdApp.*")
+from ligand_demo.config import PROJECT_ROOT as HERE, Settings
 
-HERE = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
 DEFAULT_SRC = HERE.parent.parent / "ORCA_calculations" / "rough_ligands"
-OUT = HERE / "web" / "data"
 # 常数与 rough_ligands thermochem/reaction_dG.py 完全相同，否则末位会差 0.01
 HARTREE = 627.509474                               # kcal/mol per Eh
 RT = 1.987204259e-3 * 298.15                       # kcal/mol
@@ -110,6 +107,8 @@ def xyz_atoms(text):
     rows = text.splitlines()[2:]
     return [(r.split()[0], *map(float, r.split()[1:4])) for r in rows if len(r.split()) >= 4]
 def canon(smiles):
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
     mol = Chem.MolFromSmiles(smiles)
     for a in mol.GetAtoms():
         a.SetAtomMapNum(0)
@@ -151,12 +150,18 @@ def coordination(xyz, metal_el, n_lig_heavy, cutoff=3.1):
             shell.append(dict(index=i, element=el, r=round(r, 3), kind=kind))
     return dict(metal_index=im, shell=sorted(shell, key=lambda s: s["r"]),
                 cn=sum(s["kind"] != "yl" for s in shell))
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", type=Path, default=DEFAULT_SRC)
     ap.add_argument("--check", action="store_true", help="先用替代水逐行复算 reaction_dG.csv")
     ap.add_argument("--log-lines", type=int, default=160)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
+    try:
+        from rdkit import RDLogger
+    except ImportError:
+        ap.error("构建数据需要 RDKit；请在开发环境安装 .[rdkit] 可选依赖")
+    RDLogger.DisableLog("rdApp.*")
+    out = Settings().data_dir
     src = a.src.resolve()
     th = src / "data_and_figures" / "thermochem"
     thermo = {r["job"]: r for r in read_csv(th / "thermo_sp_summary.csv")}
@@ -178,7 +183,7 @@ def main():
                             denticity=d["denticity"], heavy_atoms=d["heavy_atoms"], note=d["note"],
                             xyz=xyz_text(src / "orca_calculation/ligands/geometries" / f"{job}.xyz"))
 
-    (OUT / "systems").mkdir(parents=True, exist_ok=True)
+    (out / "systems").mkdir(parents=True, exist_ok=True)
     mismatches, n_written, index = [], 0, {}
     for r in rx_rows:
         m, lid, cjob, n = metal_by_key[r["metal"]], r["ligand"], r["complex_job"], int(r["n_water"])
@@ -200,13 +205,13 @@ def main():
             complex=cplx, hydrate=hyd, ligand_species=lig,
             xyz=xyz, coordination=coordination(xyz, m["element"], ligands[lid]["heavy_atoms"]) if xyz else None,
         )
-        (OUT / "systems" / f"{m['key']}_{lid}.json").write_text(json.dumps(sysd, ensure_ascii=False), encoding="utf-8")
+        (out / "systems" / f"{m['key']}_{lid}.json").write_text(json.dumps(sysd, ensure_ascii=False), encoding="utf-8")
         index.setdefault(lid, {})[m["key"]] = dict(dG_aq=sysd["reaction"]["dG_aq"], usable=r["usable"],
                                                    n_water=n, job=cjob)
         n_written += 1
 
     if mismatches:
-        print("复算与 reaction_dG.csv 不一致：", *mismatches[:20], sep="\n  ")
+        logger.error("复算与 reaction_dG.csv 不一致：\n  " + "\n  ".join(mismatches[:20]))
         sys.exit(1)
 
     # 换水后各配体平移 n × ΔG_w，n 不同则名次可能变：按新 ΔG_aq 在每种金属内重排（同 reaction_dG.py，Y 与 CHECK 都参加）
@@ -214,25 +219,25 @@ def main():
     for m in METALS:
         rows = sorted(((lid, per[m["key"]]) for lid, per in index.items() if m["key"] in per), key=lambda x: x[1]["dG_aq"])
         for rank, (lid, row) in enumerate(rows, 1):
-            path = OUT / "systems" / f"{m['key']}_{lid}.json"
+            path = out / "systems" / f"{m['key']}_{lid}.json"
             sysd = json.loads(path.read_text(encoding="utf-8"))
             changed += sysd["rank_in_metal"] != rank
             sysd["rank_in_metal_fallback_water"], sysd["rank_in_metal"] = sysd["rank_in_metal"], rank
             sysd["n_ranked"] = len(rows)
             row["rank"] = rank
             path.write_text(json.dumps(sysd, ensure_ascii=False), encoding="utf-8")
-    print(f"按本级别水重排名次：{changed} 个体系的名次与 CSV 不同")
+    logger.info(f"按本级别水重排名次：{changed} 个体系的名次与 CSV 不同")
 
     for lid, per in index.items():
         ligands[lid]["systems"] = per
     water_sp = species(thermo["H2O_free"], src, "ligands", a.log_lines) if thermo["H2O_free"]["usable"] == "Y" else None
-    (OUT / "ligands.json").write_text(json.dumps(list(ligands.values()), ensure_ascii=False, indent=1), encoding="utf-8")
-    (OUT / "metals.json").write_text(json.dumps(METALS, ensure_ascii=False, indent=1), encoding="utf-8")
-    (OUT / "water.json").write_text(json.dumps(dict(level=water_new, csv_row=water_sp,
+    (out / "ligands.json").write_text(json.dumps(list(ligands.values()), ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "metals.json").write_text(json.dumps(METALS, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "water.json").write_text(json.dumps(dict(level=water_new, csv_row=water_sp,
                                                     xyz=xyz_text(src / "orca_calculation/ligands/opt_freq/H2O_free/H2O_free.xyz")),
                                                ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"配体 {len(ligands)}，体系 {n_written}" + ("，复算与 CSV 全部一致" if a.check else ""))
-    print(f"水：本级别 G = {water_new['E_sp'] + water_new['G_corr']:.9f} Eh；替代值 "
+    logger.info(f"配体 {len(ligands)}，体系 {n_written}" + ("，复算与 CSV 全部一致" if a.check else ""))
+    logger.info(f"水：本级别 G = {water_new['E_sp'] + water_new['G_corr']:.9f} Eh；替代值 "
           f"{WATER_FALLBACK['E_sp'] + WATER_FALLBACK['G_corr']:.9f} Eh")
 
 

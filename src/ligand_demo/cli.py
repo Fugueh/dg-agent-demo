@@ -10,10 +10,13 @@ from ligand_demo.config import PROJECT_ROOT as HERE, load_settings
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = list(sys.argv[1:] if argv is None else argv)
-    command = args.pop(0) if args and args[0] in ("serve", "check") else "serve"
+    command = args.pop(0) if args and args[0] in ("serve", "check", "build-data") else "serve"
     if command == "check":
         from ligand_demo.selfcheck import main as check
         return check(args)
+    if command == "build-data":
+        from ligand_demo.build_data import main as build
+        return build(args)
     return serve(args)
 
 
@@ -21,7 +24,7 @@ def serve(argv=None):
     from ligand_demo.http_server import Application, DemoHTTPServer
     from ligand_demo.matching import Chem
     ap = argparse.ArgumentParser(description="配体演示服务（默认命令 serve）",
-                                 epilog="其他子命令：check")
+                                 epilog="其他子命令：check、build-data")
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--port", type=int)
     ap.add_argument("--host")
