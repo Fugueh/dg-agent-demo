@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []
 
+[project.scripts]
+ligand-demo = "ligand_demo.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "mypy"]
 rdkit = ["rdkit==2026.3.6"]
