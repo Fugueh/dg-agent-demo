@@ -74,7 +74,7 @@ def static_checks():
     for f in ("tool-schemas.js", "model-client.js", "tool-executor.js", "agent-loop.js"):
         check(f"工具调用 agent/{f}", (HERE / "web" / "agent" / f).exists())
     check("模拟模型 mock_llm.py", (HERE / "mock_llm.py").exists())
-    check("工具调用兜底 tool_markup.py", (HERE / "tool_markup.py").exists())
+    check("工具调用兜底 tool_markup.py", (HERE / "src" / "ligand_demo" / "llm" / "dsml.py").exists())
 
 
 def server_checks(config):

@@ -8,8 +8,8 @@
 import json, sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import tool_markup as tm
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from ligand_demo.llm import dsml as tm
 
 D = "｜DSML｜"
 

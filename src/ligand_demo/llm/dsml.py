@@ -1,4 +1,4 @@
-"""兜底：把模型写进正文里的“文本形式工具调用”转换成真正的 tool_calls。
+"""由 DeepSeekClient 调用的兜底：把模型写进正文里的“文本形式工具调用”转换成真正的 tool_calls。
 
 ══ 为什么需要它 ════════════════════════════════════════════════════════════
   正常情况下，DeepSeek 会把工具调用放在响应的 tool_calls 字段里（结构化 JSON）。
@@ -28,9 +28,9 @@
 import itertools
 import json
 import re
-import sys
+import logging
 
-_ids = itertools.count(1)
+logger = logging.getLogger(__name__)
 
 # “｜DSML｜”前缀：全角或半角竖线，中间可能有空格；也允许没有前缀
 _P = r"\s*(?:[｜|][｜|\s]*DSML[｜|\s]*[｜|])?\s*"
@@ -67,7 +67,7 @@ def _block_end(buf):
     return close.end() if close else None
 
 
-def _parse_invoke(name, body):
+def _parse_invoke(name, body, ids):
     """解析一个 invoke 的参数。参数残缺或有多余内容时返回 None（拒绝执行）。"""
     args = {}
     body = body or ""
@@ -82,12 +82,13 @@ def _parse_invoke(name, body):
                 args[pname] = raw.strip()
     if PARAM.sub("", body).strip():      # 去掉完整参数后还剩东西：有残缺的参数标签或杂质
         return None
-    return {"id": f"call_text_{next(_ids)}", "type": "function",
+    return {"id": f"call_text_{next(ids)}", "type": "function",
             "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
 
 
-def parse_block(block):
+def parse_block(block, ids=None):
     """解析一段完整闭合的标记块。返回 (可执行的 tool_calls, 被拒绝的原文)。"""
+    ids = ids if ids is not None else itertools.count(1)
     calls, rejected = [], []
     m = OPEN.match(block)
     if m and m.group(1) != "invoke":                    # 外层包装：取出内部
@@ -97,7 +98,7 @@ def parse_block(block):
     else:
         inner = block
     for inv in INVOKE.finditer(inner):
-        call = _parse_invoke(inv.group(1), inv.group(2))
+        call = _parse_invoke(inv.group(1), inv.group(2), ids)
         if call:
             calls.append(call)
         else:
@@ -118,7 +119,8 @@ class StreamFilter:
         yield from f.finish()      # 结束后 f.calls 是解析出来的 tool_calls，f.rejected 是拒绝的个数
     """
 
-    def __init__(self):
+    def __init__(self, ids=None):
+        self.ids = ids if ids is not None else itertools.count(1)
         self.buf = ""
         self.calls = []
         self.rejected = 0
@@ -148,28 +150,28 @@ class StreamFilter:
                 self.buf = self.buf[m.start():]
             orphan = ORPHAN.match(self.buf)
             if orphan:
-                sys.stderr.write(f"删除孤立 DSML 闭合标签：{orphan.group(0)!r}\n")
+                logger.warning(f"删除孤立 DSML 闭合标签：{orphan.group(0)!r}")
                 self.buf = self.buf[orphan.end():]
                 continue
             end = _block_end(self.buf)
             if end == -1:                    # 看着像、其实不是标记：放行一个字符继续找
-                sys.stderr.write(f"未知 DSML 标签：{self.buf[:200]!r}\n")
+                logger.warning(f"未知 DSML 标签：{self.buf[:200]!r}")
                 yield self.buf[0]
                 self.buf = self.buf[1:]
                 continue
             if end is None:                  # 标记还没收完
                 if final:                    # 流已结束仍未闭合：拒绝，原样显示
-                    sys.stderr.write(f"拒绝未闭合 DSML：{self.buf[:200]!r}\n")
+                    logger.warning(f"拒绝未闭合 DSML：{self.buf[:200]!r}")
                     self.rejected += 1
                     yield self.buf
                     self.buf = ""
                 return
             block, self.buf = self.buf[:end], self.buf[end:]
-            calls, rejected_text = parse_block(block)
+            calls, rejected_text = parse_block(block, self.ids)
             self.calls += calls
             if rejected_text:
                 self.rejected += 1
-                sys.stderr.write(f"拒绝 DSML：{rejected_text[:200]!r}\n")
+                logger.warning(f"拒绝 DSML：{rejected_text[:200]!r}")
                 yield rejected_text
 
 

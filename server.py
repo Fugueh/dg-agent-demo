@@ -26,7 +26,6 @@ api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演�
 import argparse, json, re, socket, sys, urllib.error, urllib.request
 
 import mock_llm
-import tool_markup
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +34,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "src"))
 from ligand_demo.config import Settings, load_settings, public_config, update_settings, save_settings
 from ligand_demo.catalog import Catalog
+from ligand_demo.llm import dsml as tool_markup
+import itertools
 from threading import RLock
 
 from ligand_demo.matching import Chem, match_ligand
@@ -55,6 +56,7 @@ class Application:
         self.catalog = catalog if catalog is not None else Catalog(settings.data_dir)
         self.config_path = config_path
         self.last_runtime = None
+        self.dsml_ids = itertools.count(1)
 
     def is_offline(self):
         return self.settings.is_offline()
@@ -102,7 +104,7 @@ class Application:
         response_runtime = {}
         calls = {}            # index -> 正在拼接的 tool_call
         reasoning = []
-        text_filter = tool_markup.StreamFilter()   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
+        text_filter = tool_markup.StreamFilter(self.dsml_ids)   # 兜底：模型把工具调用写进正文时截下来（见 tool_markup.py）
         with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
