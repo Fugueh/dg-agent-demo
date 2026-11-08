@@ -7,8 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 def main():
-    from server import Application, load_settings, HERE
-    server = Application(load_settings(HERE / "config.json"))
+    from server import load_settings, HERE
+    from ligand_demo.llm.deepseek import DeepSeekClient
+    from dataclasses import asdict
+    server = DeepSeekClient(load_settings(HERE / "config.json"))
     if not server.settings.api_key:
         raise SystemExit('请先在 config.json 配置 API key')
     tools = [{'type':'function','function':{'name':name,'description':desc,'parameters':params}} for name,desc,params in [
@@ -23,7 +25,9 @@ def main():
         for question in questions:
             history.append({'role':'user','content':question})
             for round_no in range(8):
-                meta={}; text=''.join(server.stream_llm(history,meta,tools,'auto'))
+                with server.stream(history, tools, 'auto') as stream:
+                    text = ''.join(stream)
+                    meta = asdict(stream.result)
                 stats=meta.get('markup_stats',{});stats['visible_dsml']=int('DSML' in text)
                 for key in totals: totals[key]+=stats.get(key,0)
                 print(json.dumps({'question':question,'round':round_no+1,**stats},ensure_ascii=False))

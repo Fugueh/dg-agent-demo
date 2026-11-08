@@ -56,7 +56,7 @@ def main():
         assert saved["custom"] == "keep" and saved["port"] == 8123
         assert saved["api_key"] == "" and saved["model"] == "updated"
         first, second = Application(settings), Application(updated)
-        first.last_runtime = (first.runtime_key(), {"model": "returned"})
+        first.deepseek_client.last_runtime = (first.runtime_key(), {"model": "returned"})
         assert second.runtime_info() == {"requested_model": "updated"}
         assert len(first.catalog.ligands) == 42
         assert first.catalog.find_ligand("L19")["id"] == "L19"
