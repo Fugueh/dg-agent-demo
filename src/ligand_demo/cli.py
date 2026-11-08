@@ -2,7 +2,7 @@
 
 子命令：serve（默认，起 HTTP 服务）、check（环境自检）、build-data（重建 web/data，需 RDKit）、
 launch（一键启动：选端口、起 serve、开浏览器；start_demo.bat 经 start_demo.ps1 调用它）。
-由 python -m ligand_demo、ligand-demo 命令和根目录兼容入口 server.py 调用。
+由 python -m ligand_demo（__main__.py）和安装后的 ligand-demo 命令调用。
 """
 
 import argparse
@@ -77,6 +77,8 @@ def serve(argv=None):
         httpd.serve_forever()
     except OSError as e:
         if getattr(e, "errno", None) in (48, 98, 10048):
-            logging.error(f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python server.py --port {port + 1}")
+            logging.error(
+                f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python -m ligand_demo --port {port + 1}"
+            )
             raise SystemExit(1)
         raise

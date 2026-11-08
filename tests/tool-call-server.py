@@ -1,4 +1,4 @@
-"""后端 tool call 测试：起一个“假 DeepSeek”，检查 server.py 的转发是否正确。
+"""后端 tool call 测试：起一个“假 DeepSeek”，检查后端服务（python -m ligand_demo serve）的转发是否正确。
 
     python tests/tool-call-server.py
 
@@ -14,6 +14,7 @@
 """
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -25,7 +26,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE))
 RECEIVED = []  # 假 DeepSeek 收到的请求体
 
 
@@ -118,8 +118,12 @@ def sse(url, body):
 
 def start_server(args):
     port = free_port()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(HERE / "src"), env.get("PYTHONPATH")) if p)
     p = subprocess.Popen(
-        [sys.executable, str(HERE / "server.py"), "--port", str(port), *args],
+        [sys.executable, "-m", "ligand_demo", "serve", "--port", str(port), *args],
+        cwd=HERE,
+        env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -130,7 +134,7 @@ def start_server(args):
         except OSError:
             time.sleep(0.1)
     p.kill()
-    raise SystemExit("server.py 没有启动")
+    raise SystemExit("python -m ligand_demo serve 没有启动")
 
 
 def main():

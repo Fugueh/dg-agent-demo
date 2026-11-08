@@ -3,7 +3,6 @@
 Demo 后端：静态文件 + SMILES 匹配 + DeepSeek（OpenAI 兼容）讲解代理。只用标准库。
 
     python -m ligand_demo serve [--config config.json] [--port 8000] [--offline | --mock]
-    （兼容写法：python server.py ...）
 
 接口：
   GET  /                     web/ 下的静态文件

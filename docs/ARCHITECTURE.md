@@ -6,7 +6,7 @@
 
 ```text
   start_demo.bat → start_demo.ps1 ┐
-  python server.py（兼容入口）────┼──► cli.py ──┬── serve ──────► http_server.py ──► chat.py ──┬──► prompts.py
+  ligand-demo（安装后的命令）─────┼──► cli.py ──┬── serve ──────► http_server.py ──► chat.py ──┬──► prompts.py
   python -m ligand_demo ──────────┘   (__main__) ├── launch ─► launcher.py               │      ├──► llm/deepseek.py ──► llm/dsml.py
                                                  │            （子进程再跑 serve）       │      ├──► llm/mock.py           │
                                                  ├── check ──► selfcheck.py              │      ├──► llm/base.py ◄─────────┘

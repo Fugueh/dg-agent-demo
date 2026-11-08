@@ -14,7 +14,7 @@
 
 ```bash
 python -m ligand_demo --mock   # 用“模拟模型”代替 DeepSeek，浏览器打开 http://127.0.0.1:8000/
-                               # 没装本项目时用等价的 python server.py --mock
+                               # 没装本项目时先设置 PYTHONPATH=src
 ```
 
 在右侧对话框依次输入：

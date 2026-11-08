@@ -50,7 +50,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # 测试脚本要先把 src/ 放进 sys.path 再 import，并沿用紧凑的单行写法
 "tests/*" = ["E402", "E701", "E702"]
-"server.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ligand_demo"]

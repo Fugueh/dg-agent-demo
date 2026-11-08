@@ -43,7 +43,7 @@ python -m ligand_demo --offline         # 强制离线讲解（演示现场无�
 python -m ligand_demo --mock            # 模拟模型：不需要密钥，演示和学习 tool call 全流程
 ```
 
-不想安装本项目时，用根目录的兼容入口，参数完全相同：`python server.py [--offline | --mock]`。安装后也可以用 `ligand-demo` 命令代替 `python -m ligand_demo`。
+服务只能通过命令行启动：`python -m ligand_demo [子命令]`，安装后也可以用 `ligand-demo [子命令]`。不想安装本项目时，在 `demo_app` 目录下设置 `PYTHONPATH=src` 再运行同样的命令（`start_demo.bat` 就是这样做的）。
 
 **填 API Key**：页面右上角点「设置」，填接口地址、模型和 API Key，可以先点「测试连接」再保存。勾选「保存到 config.json」时写进 `config.json`，下次启动仍有效；不勾选则只在本次运行有效。密钥留空表示不修改原密钥，「清除密钥」改回离线模式。也可以直接手写 `config.json`（字段同 `config.example.json`）。
 
@@ -99,7 +99,6 @@ DeepSeek 不可达（断网、地址错、密钥错）时，每一步自动改�
 demo_app/
 ├── start_demo.bat         Windows 一键启动（经 start_demo.ps1 检测/选择 Python → launch）
 ├── choose_python.bat      重新选择解释器后再启动
-├── server.py              兼容入口：转发给 ligand_demo.cli，保留 python server.py 用法
 ├── pyproject.toml         包元数据、可选依赖（rdkit、dev）、pytest/ruff/mypy 配置；依赖只在这里声明
 ├── src/ligand_demo/
 │   ├── cli.py             子命令 serve / launch / check / build-data

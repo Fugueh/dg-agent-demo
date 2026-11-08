@@ -49,7 +49,7 @@ pip install -e ".[rdkit]" -i https://mirrors.ustc.edu.cn/pypi/simple
 
 （不需要 RDKit 就用 `pip install -e .`；开发者再加 `dev` 组：`.[dev,rdkit]`。依赖版本只写在 `pyproject.toml`。）
 
-**C. 什么都不装**：直接用系统里的 Python 3.9+，跳到第 3 节。这时把下文的 `python -m ligand_demo` 换成 `python server.py`（根目录的兼容入口，直接加载 `src/` 源码），参数完全相同。
+**C. 不装第三方包**：直接用系统里的 Python 3.9+，只执行 `pip install -e .`（只登记本项目自身，没有任何第三方依赖），然后跳到第 3 节。不想往这个 Python 里装任何东西时，先在 `demo_app` 目录下设置 `PYTHONPATH=src`（PowerShell：`$env:PYTHONPATH='src'`），下文的 `python -m ligand_demo` 同样可用；双击 `start_demo.bat` 就是这样做的。
 
 ## 3. 自检
 
