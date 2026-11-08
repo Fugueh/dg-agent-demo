@@ -25,7 +25,6 @@ api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演�
 """
 import argparse, json, re, socket, sys, urllib.error, urllib.request
 
-import mock_llm
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "src"))
 from ligand_demo.config import Settings, load_settings, public_config, update_settings, save_settings
 from ligand_demo.catalog import Catalog
+from ligand_demo.llm.mock import MockClient
 from ligand_demo.llm import dsml as tool_markup
 import itertools
 from threading import RLock
@@ -57,6 +57,7 @@ class Application:
         self.config_path = config_path
         self.last_runtime = None
         self.dsml_ids = itertools.count(1)
+        self.mock_client = MockClient(settings)
 
     def is_offline(self):
         return self.settings.is_offline()
@@ -261,7 +262,7 @@ class Handler(SimpleHTTPRequestHandler):
         free_question = mode != "narrate"
         error = None
         if self.app.settings.mock and mode != "narrate":
-            llm, source = mock_llm.stream, "mock"            # 模拟模型：规则代替 DeepSeek，接口完全相同
+            llm, source = self.app.mock_client.stream, "mock"            # 模拟模型：规则代替 DeepSeek，接口完全相同
         elif not self.app.is_offline() and not self.app.settings.mock:
             llm, source = self.app.stream_llm, "deepseek"
         else:
@@ -271,8 +272,17 @@ class Handler(SimpleHTTPRequestHandler):
                 sys.stderr.write(f"→ {source}：{len(history)} 条消息，{len(tools)} 个工具，tool_choice={tool_choice}\n")
             try:
                 meta = {}
-                for delta in llm(build_messages(step, state, history, mode, self.app.catalog, self.app.settings.prompts_dir, self.app.runtime_info(), bool(tools)), meta, tools, tool_choice):
-                    self.sse(dict(delta=delta))
+                messages = build_messages(step, state, history, mode, self.app.catalog, self.app.settings.prompts_dir, self.app.runtime_info(), bool(tools))
+                if source == "mock":
+                    with llm(messages, tools, tool_choice) as stream:
+                        for delta in stream:
+                            self.sse(dict(delta=delta))
+                        result = stream.result
+                    meta = dict(tool_calls=result.tool_calls, reasoning_content=result.reasoning_content,
+                                finish_reason=result.finish_reason)
+                else:
+                    for delta in llm(messages, meta, tools, tool_choice):
+                        self.sse(dict(delta=delta))
                 if meta.get("tool_calls"):
                     # ② 模型请求调用工具：已在 stream_llm 里拼完整，这里一次性发给前端去执行
                     self.sse(dict(tool_calls=meta["tool_calls"],

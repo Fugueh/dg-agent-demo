@@ -12,15 +12,18 @@
     · 是工具结果   → 根据结果说一句人话（成功就确认，失败就如实说原因）
 ════════════════════════════════════════════════════════════════════════════
 
-接口与 server.stream_llm 相同：
-    for delta in stream(messages, meta, tools, tool_choice): ...
-    结束后 meta["tool_calls"] 里是请求调用的工具（可能为空）。
+由 ChatService 调用；接口与 DeepSeekClient 相同：
+    with client.stream(messages, tools, tool_choice) as stream:
+        for delta in stream: ...
+        calls = stream.result.tool_calls
 """
 import itertools
 import json
 import re
 
-_ids = itertools.count(1)
+from ligand_demo.config import Settings
+from ligand_demo.llm.base import TextStream
+from typing import Any, Optional
 
 METAL_WORDS = [            # (正则, 工具参数里的金属 key)
     (r"NpO2|NpO₂|镎酰|(?<![A-Za-z])Np(?![a-z])|镎", "NpO2"),
@@ -33,33 +36,6 @@ ORDINALS = {"第一个": 0, "第二个": 1, "第三个": 2, "第四个": 3, "第
 ACT_WORDS = r"选|用|换|切换|算|那就|就要|我要|确定|确认"
 
 
-def stream(messages, meta, tools=None, tool_choice=None):
-    meta["tool_calls"] = []
-    meta["reasoning_content"] = ""
-    meta["finish_reason"] = "stop"
-    tool_names = {t["function"]["name"] for t in (tools or [])}
-    allow_tools = bool(tool_names) and tool_choice != "none"
-    last = messages[-1] if messages else {}
-
-    if last.get("role") == "tool":
-        # ⑤ 收到工具结果：说人话
-        text = _describe_result(messages, last)
-    elif last.get("role") == "user" and allow_tools:
-        call = _decide(last.get("content") or "", messages)
-        if call and call[0] in tool_names:
-            # ② 产出“请求单”：和 DeepSeek 返回的格式一样，arguments 是 JSON 字符串
-            meta["tool_calls"] = [{
-                "id": f"call_mock_{next(_ids)}", "type": "function",
-                "function": {"name": call[0], "arguments": json.dumps(call[1], ensure_ascii=False)},
-            }]
-            meta["finish_reason"] = "tool_calls"
-            return
-        text = _plain_answer()
-    else:
-        text = _plain_answer()
-
-    for chunk in re.findall(r".{1,8}", text, flags=re.S):
-        yield chunk
 
 
 def _decide(q, messages):
@@ -156,3 +132,51 @@ def _describe_result(messages, tool_msg):
 def _plain_answer():
     return ("（模拟模型）我只认得几种固定说法，例如：“希望多齿、有硫配位”“那就第一个”“选择 L06”"
             "“选 Eu”“下一步”。连接 DeepSeek 后可以自由提问。")
+
+
+class MockClient:
+    """规则模拟客户端；编号序列属于实例，不与其他服务共享。"""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._ids = itertools.count(1)
+
+    def reachable(self) -> bool:
+        return True
+
+    def runtime_info(self) -> dict[str, Any]:
+        return {"requested_model": self.settings.model}
+
+    def stream(self, messages: list[dict[str, Any]],
+               tools: Optional[list[dict[str, Any]]] = None,
+               tool_choice: Optional[str] = None) -> TextStream:
+        return TextStream(lambda result: self._produce(messages, result, tools, tool_choice))
+
+    def _produce(self, messages, result, tools=None, tool_choice=None):
+        result.tool_calls = []
+        result.reasoning_content = ""
+        result.finish_reason = "stop"
+        tool_names = {t["function"]["name"] for t in (tools or [])}
+        allow_tools = bool(tool_names) and tool_choice != "none"
+        last = messages[-1] if messages else {}
+
+        if last.get("role") == "tool":
+            # ⑤ 收到工具结果：说人话
+            text = _describe_result(messages, last)
+        elif last.get("role") == "user" and allow_tools:
+            call = _decide(last.get("content") or "", messages)
+            if call and call[0] in tool_names:
+                # ② 产出“请求单”：和 DeepSeek 返回的格式一样，arguments 是 JSON 字符串
+                result.tool_calls = [{
+                    "id": f"call_mock_{next(self._ids)}", "type": "function",
+                    "function": {"name": call[0], "arguments": json.dumps(call[1], ensure_ascii=False)},
+                }]
+                result.finish_reason = "tool_calls"
+                return
+            text = _plain_answer()
+        else:
+            text = _plain_answer()
+
+        for chunk in re.findall(r".{1,8}", text, flags=re.S):
+            yield chunk
+
