@@ -274,5 +274,92 @@
     ],
     "assertions": "unchanged",
     "syntax": "Python 3.9 parsed"
+  },
+  {
+    "step": "launcher-environment",
+    "checks": [
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\package-cli.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\chat-service.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:\\ProgramData\\miniforge3\\python.exe (3.14.8)",
+        "python -m ligand_demo check --config config.example.json",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\package-cli.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\chat-service.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\model-stream.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\package-config.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\tool-call-server.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "tests\\tool-markup.py",
+        "PASS"
+      ],
+      [
+        "C:/Users/79205/.conda/envs/chem_env/python.exe (3.10.22, RDKit)",
+        "python -m ligand_demo check --config config.example.json",
+        "PASS"
+      ],
+      [
+        "powershell",
+        "start_demo.ps1 --mock --no-browser --port 18050",
+        "launch → serve 启动；/api/status llm=mock；/api/chat 返回 SSE；未创建 .venv"
+      ]
+    ],
+    "assertions": "unchanged",
+    "syntax": "Python 3.9 parsed (ast feature_version)",
+    "not_run": [
+      "node 测试（本阶段未改 web/）",
+      "conda env create -f environment.yml",
+      "双击 start_demo.bat / choose_python.bat"
+    ]
   }
 ]

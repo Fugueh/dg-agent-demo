@@ -52,5 +52,7 @@ if ($choose -or -not $pythonPath) {
 }
 Write-Host "使用解释器：$pythonPath"
 # 已有解释器直接运行，不修改用户的 conda/venv，也不强制联网安装可选依赖。
-& $pythonPath (Join-Path $PSScriptRoot 'launcher.py') --no-venv @forward
+# 包不安装进解释器，直接从 src/ 加载（launch 再把同样的 PYTHONPATH 传给 serve 子进程）。
+$env:PYTHONPATH = (@((Join-Path $PSScriptRoot 'src'), $env:PYTHONPATH) | Where-Object { $_ }) -join ';'
+& $pythonPath -m ligand_demo launch --no-venv @forward
 exit $LASTEXITCODE

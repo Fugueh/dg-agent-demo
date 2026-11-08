@@ -1,4 +1,9 @@
-"""统一启动入口：配置日志并分派 serve、check；由 python -m ligand_demo 和兼容入口调用。"""
+"""统一启动入口：配置日志并分派子命令。
+
+子命令：serve（默认，起 HTTP 服务）、check（环境自检）、build-data（重建 web/data，需 RDKit）、
+launch（一键启动：选端口、起 serve、开浏览器；start_demo.bat 经 start_demo.ps1 调用它）。
+由 python -m ligand_demo、ligand-demo 命令和根目录兼容入口 server.py 调用。
+"""
 import argparse
 import logging
 import sys
@@ -10,13 +15,16 @@ from ligand_demo.config import PROJECT_ROOT as HERE, load_settings
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = list(sys.argv[1:] if argv is None else argv)
-    command = args.pop(0) if args and args[0] in ("serve", "check", "build-data") else "serve"
+    command = args.pop(0) if args and args[0] in ("serve", "check", "build-data", "launch") else "serve"
     if command == "check":
         from ligand_demo.selfcheck import main as check
         return check(args)
     if command == "build-data":
         from ligand_demo.build_data import main as build
         return build(args)
+    if command == "launch":
+        from ligand_demo.launcher import main as launch
+        return launch(args)
     return serve(args)
 
 
@@ -24,7 +32,7 @@ def serve(argv=None):
     from ligand_demo.http_server import Application, DemoHTTPServer
     from ligand_demo.matching import Chem
     ap = argparse.ArgumentParser(description="配体演示服务（默认命令 serve）",
-                                 epilog="其他子命令：check、build-data")
+                                 epilog="其他子命令：check、build-data、launch")
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--port", type=int)
     ap.add_argument("--host")
