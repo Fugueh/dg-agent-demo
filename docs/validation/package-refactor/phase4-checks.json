@@ -1,0 +1,54 @@
+{
+  "step": "tools-and-docs",
+  "tools": {
+    "pytest": "9.2.0",
+    "ruff": "0.17.4",
+    "mypy": "2.4.1",
+    "env": "临时 venv（chem_env Python 3.10.22）pip install -e .[dev]，位于仓库之外"
+  },
+  "checks": [
+    [
+      "ruff check .",
+      "All checks passed（自动修复 23 处，均为 import 排序/拆分/未用 import）"
+    ],
+    [
+      "mypy（check_untyped_defs）",
+      "Success: 17 source files（补 6 处类型标注，1 处 type: ignore）"
+    ],
+    [
+      "pytest（tool venv 3.10）",
+      "7 passed, 1 skipped（live 冒烟默认跳过）"
+    ],
+    [
+      "pytest（chem_env 3.10 + RDKit）",
+      "7 passed, 1 skipped"
+    ],
+    [
+      "Python 3.14.8 直接运行 6 个测试脚本",
+      "PASS"
+    ],
+    [
+      "node tests/chat-selection.cjs、tool-call-actions.cjs、agent-loop.cjs",
+      "PASS"
+    ],
+    [
+      "python -m ligand_demo check --config config.example.json（3.14）",
+      "全部通过"
+    ],
+    [
+      "server.py --offline / --mock 重放 phase1-http.json",
+      "status 与两种 SSE 逐字节一致"
+    ],
+    [
+      "包内源码、tests、server.py 按 Python 3.9 语法解析",
+      "OK"
+    ]
+  ],
+  "assertions": "unchanged（tests/ 的改动只有 import 行）",
+  "not_run": [
+    "ruff format（会改写约 1000 行排版，未纳入）",
+    "conda env create -f environment.yml",
+    "live-deepseek-smoke（消耗额度）",
+    "双击 bat"
+  ]
+}

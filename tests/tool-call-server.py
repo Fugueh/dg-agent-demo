@@ -12,7 +12,14 @@
   7. 模型把工具调用写进正文（DeepSeek V4 的 DSML 标记）时，能截下并转换；与原生调用重复时去重
      （标记本身的各种边界情况见 tests/tool-markup.py）
 """
-import json, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 

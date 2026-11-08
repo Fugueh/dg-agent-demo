@@ -1,15 +1,19 @@
 """手动真实 API 冒烟：运行会消耗 API 额度；仅返回桩结果，不操作界面。
 运行：python tests/live-deepseek-smoke.py
 """
-import json, sys
+import json
+import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 def main():
-    from ligand_demo.config import load_settings, PROJECT_ROOT as HERE
-    from ligand_demo.llm.deepseek import DeepSeekClient
     from dataclasses import asdict
+
+    from ligand_demo.config import PROJECT_ROOT as HERE
+    from ligand_demo.config import load_settings
+    from ligand_demo.llm.deepseek import DeepSeekClient
     server = DeepSeekClient(load_settings(HERE / "config.json"))
     if not server.settings.api_key:
         raise SystemExit('请先在 config.json 配置 API key')

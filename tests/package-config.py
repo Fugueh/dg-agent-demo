@@ -6,17 +6,14 @@ import sys
 import tempfile
 import threading
 import urllib.request
-from http.server import ThreadingHTTPServer
-from threading import RLock
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from ligand_demo.config import Settings, load_settings, public_config, save_settings, update_settings
 from ligand_demo.http_server import Application, DemoHTTPServer
-from ligand_demo.config import Settings, load_settings
-from ligand_demo.config import public_config, save_settings, update_settings
 
 
 def main():

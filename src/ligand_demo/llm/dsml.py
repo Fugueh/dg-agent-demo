@@ -27,8 +27,8 @@
 """
 import itertools
 import json
-import re
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +187,7 @@ def merge_tool_calls(native, from_text):
         try:
             args = json.dumps(json.loads(fn.get("arguments") or "{}"), sort_keys=True, ensure_ascii=False)
         except json.JSONDecodeError:
-            args = fn.get("arguments")
+            args = fn.get("arguments")  # type: ignore[assignment]  # 不是合法 JSON 时按原文比较
         return fn.get("name"), args
 
     seen = {signature(c) for c in native}

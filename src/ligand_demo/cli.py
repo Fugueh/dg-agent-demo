@@ -9,7 +9,8 @@ import logging
 import sys
 from pathlib import Path
 
-from ligand_demo.config import PROJECT_ROOT as HERE, load_settings
+from ligand_demo.config import PROJECT_ROOT as HERE
+from ligand_demo.config import load_settings
 
 
 def main(argv=None):

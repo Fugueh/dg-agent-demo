@@ -2,7 +2,8 @@
 
 Demo 后端：静态文件 + SMILES 匹配 + DeepSeek（OpenAI 兼容）讲解代理。只用标准库。
 
-    python server.py [--config config.json] [--port 8000] [--offline | --mock]
+    python -m ligand_demo serve [--config config.json] [--port 8000] [--offline | --mock]
+    （兼容写法：python server.py ...）
 
 接口：
   GET  /                     web/ 下的静态文件
@@ -31,10 +32,10 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import RLock
 
-from ligand_demo.config import public_config, update_settings, save_settings
 from ligand_demo.catalog import Catalog
-from ligand_demo.matching import Chem, match_ligand
 from ligand_demo.chat import ChatService
+from ligand_demo.config import public_config, save_settings, update_settings
+from ligand_demo.matching import Chem, match_ligand
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ class Application:
 
 
 class Handler(SimpleHTTPRequestHandler):
+    server: "DemoHTTPServer"   # 只给类型检查用：本 Handler 只挂在 DemoHTTPServer 上
+
     def __init__(self, *a, **kw):
         self._app = a[2].app  # 每个请求固定一个配置快照，热更新不混用新旧配置。
         super().__init__(*a, directory=str(self._app.settings.web_dir), **kw)

@@ -20,7 +20,7 @@ class DeepSeekClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         # 最近一次响应仅对同一服务、模型及凭据生效；不把配置密钥暴露给前端。
-        self.last_runtime = None
+        self.last_runtime: Optional[tuple[Any, dict[str, Any]]] = None
         self.dsml_ids = itertools.count(1)
 
     def stream(self, messages: list[dict[str, Any]],
@@ -64,7 +64,7 @@ class DeepSeekClient:
 
         request_key = self.runtime_key()
         response_runtime = {}
-        calls = {}            # index -> 正在拼接的 tool_call
+        calls: dict[int, dict[str, Any]] = {}            # index -> 正在拼接的 tool_call
         reasoning = []
         text_filter = dsml.StreamFilter(self.dsml_ids)   # 兜底：模型把工具调用写进正文时截下来（见 dsml.py）
         with urllib.request.urlopen(req, timeout=self.settings.timeout_s) as resp:

@@ -2,6 +2,7 @@
 import json
 import re
 
+
 def fill(template, values):
     """{{a.b}} 占位符替换；缺的值写成"—"，不让模型或兜底文本看到裸占位符。"""
     def get(path):

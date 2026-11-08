@@ -10,10 +10,18 @@
   CSV 里的水仍是替代值（water_ref = fallback）时，这里改用本级别 H2O_free 的 .out 重算：
   ΔX_new = ΔX_old + n × (X_w,new − X_w,old)。--check 先用替代水复算 CSV，逐位一致才继续。
 """
-import logging, argparse, csv, json, math, re, sys
+import argparse
+import csv
+import json
+import logging
+import math
+import re
+import sys
 from pathlib import Path
+from typing import Any
 
-from ligand_demo.config import PROJECT_ROOT as HERE, Settings
+from ligand_demo.config import PROJECT_ROOT as HERE
+from ligand_demo.config import Settings
 
 logger = logging.getLogger(__name__)
 DEFAULT_SRC = HERE.parent.parent / "ORCA_calculations" / "rough_ligands"
@@ -184,7 +192,8 @@ def main(argv=None):
                             xyz=xyz_text(src / "orca_calculation/ligands/geometries" / f"{job}.xyz"))
 
     (out / "systems").mkdir(parents=True, exist_ok=True)
-    mismatches, n_written, index = [], 0, {}
+    index: dict[Any, dict[Any, dict]] = {}
+    mismatches, n_written = [], 0
     for r in rx_rows:
         m, lid, cjob, n = metal_by_key[r["metal"]], r["ligand"], r["complex_job"], int(r["n_water"])
         cplx = species(thermo[cjob], src, m["group"], a.log_lines)

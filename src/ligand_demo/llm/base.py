@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Callable, Generator, Iterator, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 
 @dataclass

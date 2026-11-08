@@ -5,7 +5,8 @@
 每个用例都在“所有可能的切分位置”上流式喂入（逐字、每 2~8 字一片、任意一处切成两半），
 结果必须完全一致：标记无论被切在哪里，都不能漏、不能吞、不能多。
 """
-import json, sys
+import json
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))

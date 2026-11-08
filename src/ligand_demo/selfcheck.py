@@ -1,16 +1,25 @@
 """环境自检：python -m ligand_demo check [--config config.json]
 
-在一个空闲端口上临时启动 server.py，逐项检查后自动关闭，不改任何文件：
+在一个空闲端口上临时启动服务（子进程运行 python -m ligand_demo serve），逐项检查后自动关闭，不改任何文件：
   1. Python 版本、RDKit 是否可用
   2. 数据文件齐全（42 个配体、210 个体系、前端库）
   3. 页面与接口：/、/api/status、/api/match、/api/chat（离线兜底）
   4. 配了 api_key 时，再真实调用一次 DeepSeek（不配就跳过）
 全部通过返回 0。
 """
-import logging, os, argparse, json, socket, subprocess, sys, time, urllib.request
+import argparse
+import json
+import logging
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
 from pathlib import Path
 
-from ligand_demo.config import PROJECT_ROOT as HERE, load_settings
+from ligand_demo.config import PROJECT_ROOT as HERE
+from ligand_demo.config import load_settings
 
 logger = logging.getLogger(__name__)
 

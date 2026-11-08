@@ -1,4 +1,4 @@
-"""模拟模型（python server.py --mock）：用几条规则冒充 DeepSeek。
+"""模拟模型（python -m ligand_demo --mock）：用几条规则冒充 DeepSeek。
 
 ══ 为什么要有它 ════════════════════════════════════════════════════════════
   · 没有 API key、没网的时候，也能把 tool call 的完整流程跑一遍、看清楚；
@@ -20,10 +20,10 @@
 import itertools
 import json
 import re
+from typing import Any, Optional
 
 from ligand_demo.config import Settings
 from ligand_demo.llm.base import TextStream
-from typing import Any, Optional
 
 METAL_WORDS = [            # (正则, 工具参数里的金属 key)
     (r"NpO2|NpO₂|镎酰|(?<![A-Za-z])Np(?![a-z])|镎", "NpO2"),
@@ -70,7 +70,7 @@ def _decide(q, messages):
 
 def _search_args(q):
     if re.search(r"推荐|希望|想要|有没有|找|多齿|单齿|双齿|二齿|三齿|四齿|配位", q):
-        args = {}
+        args: dict[str, Any] = {}
         elems = [e for word, e in (("硫", "S"), ("氮", "N"), ("氧", "O")) if word in q]
         if elems:
             args["donor_elements"] = elems

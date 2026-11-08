@@ -11,7 +11,7 @@ from ligand_demo.config import Settings
 from ligand_demo.llm.base import LLMClient
 from ligand_demo.llm.deepseek import DeepSeekClient
 from ligand_demo.llm.mock import MockClient
-from ligand_demo.prompts import answer_mode, build_messages, read_prompt, fill
+from ligand_demo.prompts import answer_mode, build_messages, fill, read_prompt
 
 logger = logging.getLogger(__name__)
 
