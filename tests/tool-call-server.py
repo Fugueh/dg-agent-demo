@@ -161,7 +161,8 @@ def main():
         proc.kill()
 
     from dataclasses import replace
-    from server import Settings
+    sys.path.insert(0, str(HERE / "src"))
+    from ligand_demo.config import Settings
     from ligand_demo.llm.deepseek import DeepSeekClient
     server = DeepSeekClient(Settings(model="a", base_url="http://test", api_key="test"))
     server.last_runtime = (server.runtime_key(), {"model":"returned", "system_fingerprint":"fp"})

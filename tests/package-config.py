@@ -13,7 +13,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import Application, Handler, Settings, load_settings
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from ligand_demo.http_server import Application, DemoHTTPServer
+from ligand_demo.config import Settings, load_settings
 from ligand_demo.config import public_config, save_settings, update_settings
 
 
@@ -56,15 +58,13 @@ def main():
         assert saved["custom"] == "keep" and saved["port"] == 8123
         assert saved["api_key"] == "" and saved["model"] == "updated"
         first, second = Application(settings), Application(updated)
-        first.deepseek_client.last_runtime = (first.runtime_key(), {"model": "returned"})
+        first.chat_service.probe_client.last_runtime = (first.runtime_key(), {"model": "returned"})
         assert second.runtime_info() == {"requested_model": "updated"}
         assert len(first.catalog.ligands) == 42
         assert first.catalog.find_ligand("L19")["id"] == "L19"
         assert len(first.catalog.load_metals()) == 5
         assert Settings(offline_only=True, mock=True).is_offline() is False
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        httpd.app = Application(settings, config_path=path)
-        httpd.config_lock = RLock()
+        httpd = DemoHTTPServer(("127.0.0.1", 0), Application(settings, config_path=path))
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         def post(endpoint, body):

@@ -23,8 +23,9 @@ class ChatService:
                  client: Optional[LLMClient] = None) -> None:
         self.settings = settings
         self.catalog = catalog
+        self.probe_client = DeepSeekClient(settings)
         self.client: LLMClient = client if client is not None else (
-            MockClient(settings) if settings.mock else DeepSeekClient(settings))
+            MockClient(settings) if settings.mock else self.probe_client)
 
     def events(self, body):
         step = int(body.get("step") or 1)

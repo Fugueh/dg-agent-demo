@@ -4,10 +4,10 @@
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 def main():
-    from server import load_settings, HERE
+    from ligand_demo.config import load_settings, PROJECT_ROOT as HERE
     from ligand_demo.llm.deepseek import DeepSeekClient
     from dataclasses import asdict
     server = DeepSeekClient(load_settings(HERE / "config.json"))

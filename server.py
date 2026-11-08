@@ -1,178 +1,21 @@
-"""Demo 后端：静态文件 + SMILES 匹配 + DeepSeek（OpenAI 兼容）讲解代理。只用标准库。
+"""兼容 python server.py 的入口；阶段 3 将参数解析迁入 ligand_demo.cli。
 
-    python server.py [--config config.json] [--port 8000] [--offline | --mock]
-
-接口：
-  GET  /                     web/ 下的静态文件
-  POST /api/match            {"query": "<SMILES / L19 / 名称>"} -> {"matched": bool, "ligand_id", "how", ...}
-  POST /api/chat             {"step": 1..7, "state": {...}, "messages": [...], "tools"?: [...], "tool_choice"?: "auto|none"}
-                             -> text/event-stream
-                             事件：{"delta": "..."}                        正文增量
-                                   {"tool_calls": [...], "reasoning_content"?}  模型请求调用工具（已拼接完整）
-                                   {"done": true, "source": "deepseek|mock|fallback", "error"?}
-  GET  /api/status           {"llm": "online|offline|unreachable|mock", "model", "rdkit": bool}
-
-══ 在 tool call 里，这个文件扮演什么角色 ══════════════════════════════════════
-  后端只做“转发 + 拼提示词”，不保存对话，也不执行任何工具：
-    · 前端把 messages（含 tool_calls / tool 结果）和 tools 说明书发来；
-    · 这里拼上系统提示词，转发给 DeepSeek；
-    · DeepSeek 流式返回的 tool_calls 是一片一片到的，这里拼完整后一次性发给前端。
-  真正执行工具（改界面）的是前端 web/agent/tool-executor.js。
-  完整流程见 docs/HOW_TOOL_CALL_WORKS.md。
-════════════════════════════════════════════════════════════════════════════
-
-api_key 只留在后端。默认只监听 127.0.0.1，没有鉴权：这是演示用服务，不要暴露到公网。
+仅通过本地 src 路径加载包，不向用户解释器安装本项目。
 """
-import argparse, json, re, socket, sys, urllib.error, urllib.request
-
-from http import HTTPStatus
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import argparse
+import logging
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "src"))
-from ligand_demo.config import Settings, load_settings, public_config, update_settings, save_settings
-from ligand_demo.catalog import Catalog
-from ligand_demo.llm.mock import MockClient
-from ligand_demo.llm.deepseek import DeepSeekClient
-from threading import RLock
-
-from ligand_demo.matching import Chem, match_ligand
-from ligand_demo.chat import ChatService
-
-
-# 操作求助的关键词：命中才允许给“请点击……”。其余提问按技术解释处理。
-
-
-# 最近一次响应仅对同一服务、模型及凭据生效；不把配置密钥暴露给前端。
-
-
-class Application:
-    """阶段 1 的服务依赖容器；业务方法将在阶段 2 逐个迁移到目标模块。"""
-
-    def __init__(self, settings, catalog=None, config_path=None):
-        self.settings = settings
-        self.catalog = catalog if catalog is not None else Catalog(settings.data_dir)
-        self.config_path = config_path
-        self.deepseek_client = DeepSeekClient(settings)
-        self.mock_client = MockClient(settings)
-        self.chat_service = ChatService(settings, self.catalog,
-                                        self.mock_client if settings.mock else self.deepseek_client)
-
-    def is_offline(self):
-        return self.settings.is_offline()
-
-
-    def public_config(self):
-        return public_config(self.settings, self.config_path)
-
-
-    def runtime_key(self):
-        return self.deepseek_client.runtime_key()
-
-    def runtime_info(self):
-        return self.deepseek_client.runtime_info()
-
-    def llm_reachable(self):
-        return self.deepseek_client.reachable()
-
-
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *a, **kw):
-        self._app = a[2].app  # 每个请求固定一个配置快照，热更新不混用新旧配置。
-        super().__init__(*a, directory=str(self._app.settings.web_dir), **kw)
-
-    @property
-    def app(self):
-        return self._app
-
-    def log_message(self, fmt, *args):            # 只记 API，静态文件不刷屏
-        if self.path.startswith("/api/"):
-            sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
-
-    def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
-        super().end_headers()
-
-    def send_json(self, obj, status=HTTPStatus.OK):
-        data = json.dumps(obj, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def read_body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 200_000:
-            raise ValueError("请求太大")
-        return json.loads(self.rfile.read(n) or b"{}")
-
-    def from_localhost(self):
-        return self.client_address[0] in ("127.0.0.1", "::1")
-
-    def do_GET(self):
-        if self.path == "/api/status":
-            if self.app.settings.mock:
-                llm = "mock"
-            else:
-                llm = "offline" if self.app.is_offline() else ("online" if self.app.llm_reachable() else "unreachable")
-            return self.send_json(dict(llm=llm, model=self.app.runtime_info().get("model", self.app.settings.model), requested_model=self.app.settings.model, system_fingerprint=self.app.runtime_info().get("system_fingerprint"), rdkit=Chem is not None))
-        if self.path == "/api/config":
-            return self.send_json(dict(self.app.public_config(), editable=self.from_localhost()))
-        return super().do_GET()
-
-    def do_POST(self):
-        try:
-            body = self.read_body()
-        except (ValueError, json.JSONDecodeError) as e:
-            return self.send_json(dict(error=str(e)), HTTPStatus.BAD_REQUEST)
-        if self.path == "/api/match":
-            return self.send_json(match_ligand(body.get("query"), self.app.catalog))
-        if self.path == "/api/chat":
-            return self.chat(body)
-        if self.path in ("/api/config", "/api/config/test"):
-            return self.config(body, test=self.path.endswith("/test"))
-        self.send_json(dict(error="not found"), HTTPStatus.NOT_FOUND)
-
-    def config(self, body, test):
-        """设置只允许本机修改：密钥写进服务进程和 config.json，不回传给浏览器。"""
-        if not self.from_localhost():
-            return self.send_json(dict(error="只能在运行服务的这台电脑上修改设置"), HTTPStatus.FORBIDDEN)
-        with self.server.config_lock:
-            current = self.server.app
-            try:
-                settings = update_settings(current.settings, body)
-                candidate = Application(settings, current.catalog, current.config_path)
-                if test:  # 临时实例探活，不修改共享状态。
-                    ok = bool(settings.api_key) and candidate.llm_reachable()
-                    return self.send_json(dict(ok=ok, error=None if ok else "连不上接口，或密钥无效"))
-                if bool(body.get("remember", True)) and current.config_path:
-                    save_settings(settings, current.config_path)
-                if candidate.runtime_key() == current.runtime_key():
-                    candidate.deepseek_client.last_runtime = current.deepseek_client.last_runtime
-                self.server.app = candidate
-            except (ValueError, OSError) as e:
-                return self.send_json(dict(ok=False, error=str(e)), HTTPStatus.BAD_REQUEST)
-        return self.send_json(dict(ok=True, **candidate.public_config()))
-
-    def sse(self, obj):
-        self.wfile.write(f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode())
-        self.wfile.flush()
-
-    def chat(self, body):
-        events = self.app.chat_service.events(body)
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.end_headers()
-        try:
-            for event in events:
-                self.sse(event)
-        finally:
-            events.close()
+from ligand_demo.config import load_settings
+from ligand_demo.http_server import Application, DemoHTTPServer
+from ligand_demo.matching import Chem
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--port", type=int)
@@ -191,15 +34,13 @@ def main():
     host, port = settings.host, settings.port
     mode = ("模拟模型（--mock）" if app.settings.mock else
             "离线兜底" if app.is_offline() else f"{app.settings.model} @ {app.settings.base_url}")
-    print(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(app.catalog.ligands)} 个")
+    logging.info(f"Demo: http://{host}:{port}/   讲解：{mode}   RDKit：{'有' if Chem else '无'}   配体 {len(app.catalog.ligands)} 个")
     try:
-        httpd = ThreadingHTTPServer((host, port), Handler)
-        httpd.app = app
-        httpd.config_lock = RLock()
+        httpd = DemoHTTPServer((host, port), app)
         httpd.serve_forever()
     except OSError as e:
         if getattr(e, "errno", None) in (48, 98, 10048):
-            print(f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python server.py --port {port + 1}")
+            logging.error(f"端口 {port} 已被占用。请关闭占用该端口的程序，或运行：python server.py --port {port + 1}")
             raise SystemExit(1)
         raise
 

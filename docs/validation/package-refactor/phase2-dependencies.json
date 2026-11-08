@@ -1,0 +1,33 @@
+{
+  "ligand_demo.catalog": [],
+  "ligand_demo.chat": [
+    "ligand_demo.catalog",
+    "ligand_demo.config",
+    "ligand_demo.llm.base",
+    "ligand_demo.llm.deepseek",
+    "ligand_demo.llm.mock",
+    "ligand_demo.prompts"
+  ],
+  "ligand_demo.config": [],
+  "ligand_demo.http_server": [
+    "ligand_demo.catalog",
+    "ligand_demo.chat",
+    "ligand_demo.config",
+    "ligand_demo.matching"
+  ],
+  "ligand_demo.matching": [],
+  "ligand_demo.prompts": [],
+  "ligand_demo.__init__": [],
+  "ligand_demo.llm.base": [],
+  "ligand_demo.llm.deepseek": [
+    "ligand_demo.config",
+    "ligand_demo.llm.base",
+    "ligand_demo.llm.dsml"
+  ],
+  "ligand_demo.llm.dsml": [],
+  "ligand_demo.llm.mock": [
+    "ligand_demo.config",
+    "ligand_demo.llm.base"
+  ],
+  "ligand_demo.llm.__init__": []
+}
