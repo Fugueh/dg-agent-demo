@@ -148,6 +148,6 @@ python -m ligand_demo --mock
 
 双击 `start_demo.bat` 自动探测：已保存的解释器 → 项目 `.venv` → 当前激活的 conda/venv → PATH / py 启动器 → 常见 Miniforge、Miniconda、Anaconda 及其环境 → Python 安装目录。已有解释器直接启动，不强制安装依赖，也不改动该环境。
 
-双击 `choose_python.bat`（或运行 `start_demo.bat --choose-python`）可重新选择：输入列表编号，或粘贴 `python.exe` 完整路径。路径保存到仅本机使用、Git 忽略的 `.python-path`；无效路径或低于 Python 3.9 会要求重新输入。没有 Python 时同样提供路径输入入口，输入 D 打开下载页，安装后重试；Q 退出。
+要重新选择解释器，在 `demo_app` 目录的命令行里运行 `start_demo.bat --choose-python`：输入列表编号，或粘贴 `python.exe` 完整路径。路径保存到仅本机使用、Git 忽略的 `.python-path`；无效路径或低于 Python 3.9 会要求重新输入。没有 Python 时同样提供路径输入入口，输入 D 打开下载页，安装后重试；Q 退出。
 
 需要规范化 SMILES 匹配时，可自行用选定解释器运行 `"解释器路径" -m pip install -e ".[rdkit]" -i https://mirrors.ustc.edu.cn/pypi/simple`（PowerShell 在带引号路径前加 `&`）。不装 RDKit 也能按编号、名称或规范字符串演示。`start_demo.bat --mock` 现在可直接启动模拟模式。
