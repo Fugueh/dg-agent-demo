@@ -6,3 +6,11 @@ config.json
 .dg_demo_ready
 __pycache__/
 *.pyc
+
+.python-path
+
+# pip install -e . 生成的元数据
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

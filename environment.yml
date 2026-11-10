@@ -1,8 +1,12 @@
 # conda 环境：conda env create -f environment.yml && conda activate dg_demo
-# 与开发机测试环境一致（Python 3.10 + rdkit 2026.03.6，来自 conda-forge）。
+# Python 由 conda 管理；包与工具的依赖只在 pyproject.toml 声明。
 name: dg_demo
 channels:
-  - conda-forge
+  - https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge
+  - nodefaults
 dependencies:
   - python=3.10
-  - rdkit=2026.03.6
+  - pip
+  - pip:
+      - "--index-url https://mirrors.ustc.edu.cn/pypi/simple"
+      - "-e .[dev,rdkit]"

@@ -1,4 +1,4 @@
-"""兜底：把模型写进正文里的“文本形式工具调用”转换成真正的 tool_calls。
+"""由 DeepSeekClient 调用的兜底：把模型写进正文里的“文本形式工具调用”转换成真正的 tool_calls。
 
 ══ 为什么需要它 ════════════════════════════════════════════════════════════
   正常情况下，DeepSeek 会把工具调用放在响应的 tool_calls 字段里（结构化 JSON）。
@@ -25,18 +25,23 @@
   · 兼容 ｜DSML｜、||DSML||、| |DSML| | 等写法，以及没有 DSML 前缀的 <invoke>。
 ════════════════════════════════════════════════════════════════════════════
 """
+
 import itertools
 import json
+import logging
 import re
-import sys
 
-_ids = itertools.count(1)
+logger = logging.getLogger(__name__)
 
 # “｜DSML｜”前缀：全角或半角竖线，中间可能有空格；也允许没有前缀
 _P = r"\s*(?:[｜|][｜|\s]*DSML[｜|\s]*[｜|])?\s*"
 # 可能是一段标记的开头（用于在正文里定位）
-START = re.compile(r"<\s*/?\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]|<\s*(?:calls|tool_calls|toolcalls|function_calls)>|<\s*invoke\s+name=")
-ORPHAN = re.compile(r"<\s*/\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]\s*(?:invoke|calls|tool_calls|toolcalls|function_calls)\s*>")
+START = re.compile(
+    r"<\s*/?\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]|<\s*(?:calls|tool_calls|toolcalls|function_calls)>|<\s*invoke\s+name="
+)
+ORPHAN = re.compile(
+    r"<\s*/\s*[｜|][｜|\s]*DSML[｜|\s]*[｜|]\s*(?:invoke|calls|tool_calls|toolcalls|function_calls)\s*>"
+)
 # 标记块的起始标签：外层包装（tool_calls / function_calls）或单独的 invoke
 OPEN = re.compile(rf"<{_P}(calls|tool_calls|toolcalls|function_calls|invoke)\b")
 INVOKE_SELF_CLOSING = re.compile(rf"<{_P}invoke\s+name=\"([^\"]+)\"\s*/>")
@@ -45,8 +50,8 @@ INVOKE_CLOSE = re.compile(rf"</{_P}invoke\s*>")
 INVOKE = re.compile(rf"<{_P}invoke\s+name=\"([^\"]+)\"\s*(?:/>|>(.*?)</{_P}invoke\s*>)", re.S)
 PARAM = re.compile(rf"<{_P}parameter\s+name=\"([^\"]+)\"([^>]*)>(.*?)</{_P}parameter\s*>", re.S)
 
-HOLD = 16        # 正文结尾若有“<”且离末尾不到这么多字符，先扣住，看下一片是不是标记开头
-MAX_TAG = 64     # “<”后这么多字符内还认不出是标记，就当普通文字
+HOLD = 16  # 正文结尾若有“<”且离末尾不到这么多字符，先扣住，看下一片是不是标记开头
+MAX_TAG = 64  # “<”后这么多字符内还认不出是标记，就当普通文字
 
 
 def _block_end(buf):
@@ -67,7 +72,7 @@ def _block_end(buf):
     return close.end() if close else None
 
 
-def _parse_invoke(name, body):
+def _parse_invoke(name, body, ids):
     """解析一个 invoke 的参数。参数残缺或有多余内容时返回 None（拒绝执行）。"""
     args = {}
     body = body or ""
@@ -80,32 +85,36 @@ def _parse_invoke(name, body):
                 args[pname] = json.loads(raw)
             except json.JSONDecodeError:
                 args[pname] = raw.strip()
-    if PARAM.sub("", body).strip():      # 去掉完整参数后还剩东西：有残缺的参数标签或杂质
+    if PARAM.sub("", body).strip():  # 去掉完整参数后还剩东西：有残缺的参数标签或杂质
         return None
-    return {"id": f"call_text_{next(_ids)}", "type": "function",
-            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
+    return {
+        "id": f"call_text_{next(ids)}",
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+    }
 
 
-def parse_block(block):
+def parse_block(block, ids=None):
     """解析一段完整闭合的标记块。返回 (可执行的 tool_calls, 被拒绝的原文)。"""
+    ids = ids if ids is not None else itertools.count(1)
     calls, rejected = [], []
     m = OPEN.match(block)
-    if m and m.group(1) != "invoke":                    # 外层包装：取出内部
-        inner = block[m.end():]
-        inner = inner[inner.find(">") + 1:] if ">" in inner else ""
+    if m and m.group(1) != "invoke":  # 外层包装：取出内部
+        inner = block[m.end() :]
+        inner = inner[inner.find(">") + 1 :] if ">" in inner else ""
         inner = re.sub(rf"</{_P}{m.group(1)}\s*>\s*$", "", inner)
     else:
         inner = block
     for inv in INVOKE.finditer(inner):
-        call = _parse_invoke(inv.group(1), inv.group(2))
+        call = _parse_invoke(inv.group(1), inv.group(2), ids)
         if call:
             calls.append(call)
         else:
             rejected.append(inv.group(0))
-    leftover = INVOKE.sub("", inner).strip()            # 包装里不成形的 invoke 等
+    leftover = INVOKE.sub("", inner).strip()  # 包装里不成形的 invoke 等
     if leftover:
         rejected.append(leftover)
-    if not calls and not rejected:                      # 空包装，原样显示
+    if not calls and not rejected:  # 空包装，原样显示
         rejected.append(block)
     return calls, "\n".join(rejected)
 
@@ -113,12 +122,13 @@ def parse_block(block):
 class StreamFilter:
     """流式过滤器：正文照常放行，完整的工具调用标记截下来转换。
 
-        f = StreamFilter()
-        for delta in 正文增量:  yield from f.feed(delta)
-        yield from f.finish()      # 结束后 f.calls 是解析出来的 tool_calls，f.rejected 是拒绝的个数
+    f = StreamFilter()
+    for delta in 正文增量:  yield from f.feed(delta)
+    yield from f.finish()      # 结束后 f.calls 是解析出来的 tool_calls，f.rejected 是拒绝的个数
     """
 
-    def __init__(self):
+    def __init__(self, ids=None):
+        self.ids = ids if ids is not None else itertools.count(1)
         self.buf = ""
         self.calls = []
         self.rejected = 0
@@ -144,32 +154,32 @@ class StreamFilter:
                     yield out
                 return
             if m.start():
-                yield self.buf[:m.start()]
-                self.buf = self.buf[m.start():]
+                yield self.buf[: m.start()]
+                self.buf = self.buf[m.start() :]
             orphan = ORPHAN.match(self.buf)
             if orphan:
-                sys.stderr.write(f"删除孤立 DSML 闭合标签：{orphan.group(0)!r}\n")
-                self.buf = self.buf[orphan.end():]
+                logger.warning(f"删除孤立 DSML 闭合标签：{orphan.group(0)!r}")
+                self.buf = self.buf[orphan.end() :]
                 continue
             end = _block_end(self.buf)
-            if end == -1:                    # 看着像、其实不是标记：放行一个字符继续找
-                sys.stderr.write(f"未知 DSML 标签：{self.buf[:200]!r}\n")
+            if end == -1:  # 看着像、其实不是标记：放行一个字符继续找
+                logger.warning(f"未知 DSML 标签：{self.buf[:200]!r}")
                 yield self.buf[0]
                 self.buf = self.buf[1:]
                 continue
-            if end is None:                  # 标记还没收完
-                if final:                    # 流已结束仍未闭合：拒绝，原样显示
-                    sys.stderr.write(f"拒绝未闭合 DSML：{self.buf[:200]!r}\n")
+            if end is None:  # 标记还没收完
+                if final:  # 流已结束仍未闭合：拒绝，原样显示
+                    logger.warning(f"拒绝未闭合 DSML：{self.buf[:200]!r}")
                     self.rejected += 1
                     yield self.buf
                     self.buf = ""
                 return
             block, self.buf = self.buf[:end], self.buf[end:]
-            calls, rejected_text = parse_block(block)
+            calls, rejected_text = parse_block(block, self.ids)
             self.calls += calls
             if rejected_text:
                 self.rejected += 1
-                sys.stderr.write(f"拒绝 DSML：{rejected_text[:200]!r}\n")
+                logger.warning(f"拒绝 DSML：{rejected_text[:200]!r}")
                 yield rejected_text
 
 
@@ -180,12 +190,13 @@ def merge_tool_calls(native, from_text):
     直接拼接会执行两次（例如 advance_step 连推两步）。
     原生调用全部保留；正文里的调用只在“没出现过”时才补进去。
     """
+
     def signature(call):
         fn = call.get("function") or {}
         try:
             args = json.dumps(json.loads(fn.get("arguments") or "{}"), sort_keys=True, ensure_ascii=False)
         except json.JSONDecodeError:
-            args = fn.get("arguments")
+            args = fn.get("arguments")  # type: ignore[assignment]  # 不是合法 JSON 时按原文比较
         return fn.get("name"), args
 
     seen = {signature(c) for c in native}

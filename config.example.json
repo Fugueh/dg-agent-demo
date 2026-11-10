@@ -1,7 +1,7 @@
 {
   "_comment": "复制为 config.json 再填 api_key。base_url 指向任何 OpenAI 兼容接口：DeepSeek 官方为 https://api.deepseek.com，甲方内网部署时改成内网地址。",
   "base_url": "https://api.deepseek.com",
-  "model": "deepseek-chat",
+  "model": "deepseek-flash",
   "api_key": "",
   "timeout_s": 60,
   "temperature": 0.3,

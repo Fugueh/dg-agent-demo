@@ -1,0 +1,84 @@
+{
+  "offline": {
+    "status": {
+      "llm": "offline",
+      "model": "deepseek-chat",
+      "requested_model": "deepseek-chat",
+      "system_fingerprint": null,
+      "rdkit": false
+    },
+    "narrate": {
+      "request": {
+        "step": 2,
+        "state": {
+          "metal": {
+            "label": "Eu³⁺",
+            "charge": 3
+          }
+        }
+      },
+      "sse": "data: {\"delta\": \"已选择 Eu³⁺：电荷 \"}\n\ndata: {\"delta\": \"+3，— 组态，按高自旋\"}\n\ndata: {\"delta\": \"基态取自旋多重度 —。\\n\"}\n\ndata: {\"delta\": \"\\n反应物取它的 — 水合\"}\n\ndata: {\"delta\": \"离子；配体进入内配位层时\"}\n\ndata: {\"delta\": \"置换出若干个配位水，反应\"}\n\ndata: {\"delta\": \"自由能就是这个取代反应的\"}\n\ndata: {\"delta\": \" ΔG。\\n\\n下一步，构建\"}\n\ndata: {\"delta\": \"配合物模型。\\n\"}\n\ndata: {\"done\": true, \"source\": \"fallback\", \"mode\": \"narrate\", \"error\": null}\n\n"
+    },
+    "question": {
+      "request": {
+        "step": 1,
+        "messages": [
+          {
+            "role": "user",
+            "content": "希望多齿、有硫配位"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "search_ligands"
+            }
+          }
+        ]
+      },
+      "sse": "data: {\"delta\": \"当前为离线演示模式，自由\"}\n\ndata: {\"delta\": \"提问需要连接 DeepS\"}\n\ndata: {\"delta\": \"eek。左侧各步骤的讲解\"}\n\ndata: {\"delta\": \"已经包含了主要信息；如有\"}\n\ndata: {\"delta\": \"具体问题，欢迎会后与技术\"}\n\ndata: {\"delta\": \"支持联系。\\n\"}\n\ndata: {\"done\": true, \"source\": \"fallback\", \"mode\": \"explain\", \"error\": null}\n\n"
+    }
+  },
+  "mock": {
+    "status": {
+      "llm": "mock",
+      "model": "deepseek-chat",
+      "requested_model": "deepseek-chat",
+      "system_fingerprint": null,
+      "rdkit": false
+    },
+    "narrate": {
+      "request": {
+        "step": 2,
+        "state": {
+          "metal": {
+            "label": "Eu³⁺",
+            "charge": 3
+          }
+        }
+      },
+      "sse": "data: {\"delta\": \"已选择 Eu³⁺：电荷 \"}\n\ndata: {\"delta\": \"+3，— 组态，按高自旋\"}\n\ndata: {\"delta\": \"基态取自旋多重度 —。\\n\"}\n\ndata: {\"delta\": \"\\n反应物取它的 — 水合\"}\n\ndata: {\"delta\": \"离子；配体进入内配位层时\"}\n\ndata: {\"delta\": \"置换出若干个配位水，反应\"}\n\ndata: {\"delta\": \"自由能就是这个取代反应的\"}\n\ndata: {\"delta\": \" ΔG。\\n\\n下一步，构建\"}\n\ndata: {\"delta\": \"配合物模型。\\n\"}\n\ndata: {\"done\": true, \"source\": \"mock\", \"mode\": \"narrate\", \"error\": null}\n\n"
+    },
+    "question": {
+      "request": {
+        "step": 1,
+        "messages": [
+          {
+            "role": "user",
+            "content": "希望多齿、有硫配位"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "search_ligands"
+            }
+          }
+        ]
+      },
+      "sse": "data: {\"tool_calls\": [{\"id\": \"call_mock_1\", \"type\": \"function\", \"function\": {\"name\": \"search_ligands\", \"arguments\": \"{\\\"donor_elements\\\": [\\\"S\\\"], \\\"min_denticity\\\": 2}\"}}], \"reasoning_content\": null}\n\ndata: {\"done\": true, \"source\": \"mock\", \"mode\": \"explain\", \"runtime\": {\"requested_model\": \"deepseek-chat\"}, \"reasoning_content\": \"\", \"truncated\": false}\n\n"
+    }
+  }
+}

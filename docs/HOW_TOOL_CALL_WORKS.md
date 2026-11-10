@@ -13,7 +13,8 @@
 不需要 API key：
 
 ```bash
-python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览器打开 http://127.0.0.1:8000/
+python -m ligand_demo --mock   # 用“模拟模型”代替 DeepSeek，浏览器打开 http://127.0.0.1:8000/
+                               # 没装本项目时先设置 PYTHONPATH=src
 ```
 
 在右侧对话框依次输入：
@@ -31,7 +32,7 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 ## 五个步骤，各在哪个文件
 
 ```text
- 用户              浏览器（web/）                          后端 server.py            DeepSeek
+ 用户              浏览器（web/）                          后端 src/ligand_demo/     DeepSeek
   │  “那就第一个”      │                                        │                         │
   ├──────────────────►│ ① agent-loop.js 把 messages + 工具说明书 ├──────────────────────────►│
   │                   │    （tool-schemas.js）发出去             │  拼系统提示词、转发        │
@@ -46,7 +47,7 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 | 步骤 | 做什么 | 代码位置 |
 |---|---|---|
 | ① 发请求 | 把完整对话历史和工具说明书发给模型 | `web/agent/agent-loop.js`、`web/agent/model-client.js` |
-| ② 收请求单 | 模型返回 `tool_calls`；流式分片在后端拼完整 | `server.py` 的 `stream_llm()` |
+| ② 收请求单 | 模型返回 `tool_calls`；流式分片在后端拼完整 | `llm/deepseek.py` 的 `DeepSeekClient`（`stream()` 返回流对象，迭代完读 `.result.tool_calls`） |
 | ③ 校验并执行 | 白名单 → 解析 JSON → 按说明书检查参数 → 业务动作 | `web/agent/tool-executor.js` → `web/app.js` 的业务动作层 |
 | ④ 交回结果 | `{role:"tool", tool_call_id, content}` 追加进历史，再问一次模型 | `web/agent/agent-loop.js` |
 | ⑤ 最终回复 | 模型不再请求工具，给出文字，回合结束 | `web/agent/agent-loop.js` |
@@ -57,8 +58,14 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 2. **`web/agent/tool-schemas.js`**：模型看到的全部内容。重点看每个 `description` 怎么写“什么时候该用、什么时候不该用”。
 3. **`web/agent/tool-executor.js`**：模型的请求在这里被检查。理解为什么失败也要返回结构化结果。
 4. **`web/app.js` 的“业务动作层”**（搜 `业务动作层`）：`selectLigand / selectMetal / advanceStep / searchLigands`。按钮、下拉菜单和聊天都调用它们。
-5. **`server.py` 的 `stream_llm()`、`to_api_message()`、`trim_history()`，以及 `tool_markup.py`**：和 DeepSeek 打交道的细节，几个坑都在这里。
-6. **`mock_llm.py`**：用规则冒充模型。对照它，能看清真模型在“决定调哪个工具”这一步做的事。
+5. **后端 `src/ligand_demo/`**：和 DeepSeek 打交道的细节，几个坑都在这里。模块关系见 [ARCHITECTURE.md](ARCHITECTURE.md)。建议按这个顺序：
+   1. `chat.py` 的 `ChatService.events()`：一次 `/api/chat` 请求的全部业务逻辑，产出哪些事件；
+   2. `prompts.py` 的 `answer_mode()`、`to_api_message()`、`trim_history()`、`build_messages()`：历史怎么整理成 API 消息；
+   3. `llm/base.py`：`LLMClient` 接口和 `TextStream`（逐段正文 + 结束后的 `.result`）；
+   4. `llm/deepseek.py`：流式请求、按 `index` 拼接 `tool_calls`、收集 `reasoning_content`；
+   5. `llm/dsml.py`：正文里的 DSML 工具标记兜底；
+   6. `http_server.py`：只把事件写成 SSE，不含业务逻辑。
+6. **`src/ligand_demo/llm/mock.py`**：用规则冒充模型。对照它，能看清真模型在“决定调哪个工具”这一步做的事。
 
 ## 一次真实对话里，messages 是怎么变长的
 
@@ -126,13 +133,13 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 
 | 坑 | 不处理会怎样 | 处理位置 |
 |---|---|---|
-| 流式模式下 `tool_calls` 分很多片到达，`arguments` 每片只有一小段 | 拿到半截 JSON，解析失败 | `server.py` `stream_llm()`：按 `index` 拼接，流结束后一次性发给前端 |
+| 流式模式下 `tool_calls` 分很多片到达，`arguments` 每片只有一小段 | 拿到半截 JSON，解析失败 | `llm/deepseek.py` `DeepSeekClient`：按 `index` 拼接，流结束后放进 `.result`，由 `chat.py` 一次性发给前端 |
 | `arguments` 是 JSON **字符串**，不是对象 | 直接当对象用会出错 | `tool-executor.js`：先 `JSON.parse`，失败返回 `ok:false` |
-| 带 `tool_calls` 的 assistant 消息必须原样留在历史里 | 下一轮的 tool 消息找不到对应请求单，API 返回 400 | `agent-loop.js` ②；`server.py` `to_api_message()` |
-| 思考模式（如 `deepseek-flash`）要求带 `tool_calls` 的消息回传 `reasoning_content` | API 返回 400 | `model-client.js` 收下 → `agent-loop.js` 存进历史 → `server.py` 转发 |
-| 截断历史时把 tool 消息和它的请求单切开 | API 返回 400 | `server.py` `trim_history()` |
-| 工具循环第 2 轮的最后一条消息是 `tool`，不是 `user` | 被误判成“自动讲解”，模型开始讲解步骤 | `server.py` `answer_mode()` |
-| DeepSeek V4（含 `deepseek-flash`）偶尔把工具调用写成正文里的 `<｜DSML｜tool_calls>…` 标记，而不放进 `tool_calls` 字段 | 用户看到一堆乱码，工具没执行，界面不动 | `tool_markup.py`：流式时扣住标记，闭合后逐个检查；完整的转换成 tool_calls（与原生调用去重）且不显示，残缺的拒绝执行并原样显示；标记前后的正文照常显示 |
+| 带 `tool_calls` 的 assistant 消息必须原样留在历史里 | 下一轮的 tool 消息找不到对应请求单，API 返回 400 | `agent-loop.js` ②；`prompts.py` `to_api_message()` |
+| 思考模式（如 `deepseek-flash`）要求带 `tool_calls` 的消息回传 `reasoning_content` | API 返回 400 | `model-client.js` 收下 → `agent-loop.js` 存进历史 → `prompts.py` `to_api_message()` 转发 |
+| 截断历史时把 tool 消息和它的请求单切开 | API 返回 400 | `prompts.py` `trim_history()` |
+| 工具循环第 2 轮的最后一条消息是 `tool`，不是 `user` | 被误判成“自动讲解”，模型开始讲解步骤 | `prompts.py` `answer_mode()` |
+| DeepSeek V4（含 `deepseek-flash`）偶尔把工具调用写成正文里的 `<｜DSML｜tool_calls>…` 标记，而不放进 `tool_calls` 字段 | 用户看到一堆乱码，工具没执行，界面不动 | `llm/dsml.py`（由 `DeepSeekClient` 使用）：流式时扣住标记，闭合后逐个检查；完整的转换成 tool_calls（与原生调用去重）且不显示，残缺的拒绝执行并原样显示；标记前后的正文照常显示 |
 | 模型把可选参数填成 `null` | 类型校验误报 | `tool-executor.js` `validateArgs()`：当作没填 |
 
 ## 想加一个新工具，要改哪几处
@@ -145,7 +152,7 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 4. **提示词**（`prompts/system.md`）：如有必要，补一句使用规则。
 5. **测试**（`tests/chat-selection.cjs`）：加几条断言。
 
-`agent-loop.js` 和 `server.py` 都不用改。循环本身不关心有哪些工具，这就是分层的好处。
+`agent-loop.js` 和后端 `src/ligand_demo/` 都不用改。循环本身不关心有哪些工具，这就是分层的好处。
 
 ## 测试
 
@@ -153,6 +160,8 @@ python server.py --mock        # 用“模拟模型”代替 DeepSeek，浏览�
 node tests/chat-selection.cjs        # 业务动作、离线指令、工具执行器的校验、竞态
 python tests/tool-call-server.py     # 后端：用一个假 DeepSeek 检查分片拼接、字段回传、历史截断、--mock
 python tests/tool-markup.py          # 正文里的工具调用标记：在所有切分位置上检查截获、拒绝、去重
+python tests/chat-service.py         # 不起 HTTP，直接检查 ChatService 产出的事件序列
+python -m pytest                     # 一次跑完 tests/ 下全部 Python 测试
 ```
 
 

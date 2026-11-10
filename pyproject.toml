@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ligand-demo"
+version = "0.1.0"
+description = "配体工作流与 tool call 演示"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+ligand-demo = "ligand_demo.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy"]
+rdkit = ["rdkit==2026.3.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---- 开发工具：pip install -e .[dev] 后使用 ----
+
+[tool.pytest.ini_options]
+# tests/ 下的 .py 测试是可单独运行的脚本（文件名带连字符，不能被 import），
+# 由 tests/test_scripts.py 逐个在子进程里运行；Node 测试仍用 node 单独运行。
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+src = ["src", "tests"]
+extend-exclude = ["web", "prompts", "docs"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = [
+    "E731",  # 局部 lambda 是现有写法，改成 def 不在纯结构重构范围内
+    "E741",  # 循环变量 l（ligand）沿用现有命名
+    "UP007", # X | Y 写法：保持与 Python 3.9 运行时一致的 Optional/Union
+    "UP045",
+    "B018",  # 故意只读取属性（url.port、stream.result）来触发校验异常
+    "B904",  # 端口占用时 raise SystemExit(1)：加 from 会改变退出时的异常链，不在重构范围内
+    "UP028", # yield from 是不安全修复（改变生成器 send/close 语义）
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试脚本要先把 src/ 放进 sys.path 再 import，并沿用紧凑的单行写法
+"tests/*" = ["E402", "E701", "E702"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ligand_demo"]
+
+[tool.ruff.format]
+quote-style = "preserve"
+
+[tool.mypy]
+# mypy 2.x 最低只能按 3.10 检查；3.9 兼容靠 ruff 的 target-version 和实际运行验证。
+python_version = "3.10"
+files = ["src"]
+mypy_path = "src"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["rdkit", "rdkit.*"]
+ignore_missing_imports = true
